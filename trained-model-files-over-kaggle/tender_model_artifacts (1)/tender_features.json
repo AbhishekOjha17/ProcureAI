@@ -1,0 +1,23 @@
+{
+  "features": [
+    "n_bids",
+    "cv",
+    "spread",
+    "diffp",
+    "rd",
+    "kurt",
+    "skew",
+    "low_to_estimate"
+  ],
+  "definitions": {
+    "n_bids": "number of bids in the lot",
+    "cv": "std(price)/mean(price), ddof=1",
+    "spread": "highest bid / lowest bid",
+    "diffp": "(second lowest - lowest) / lowest",
+    "rd": "(second lowest - lowest) / std of the losing bids (all but the lowest), ddof=1",
+    "kurt": "Fisher kurtosis, biased (scipy default); NaN when fewer than 4 bids",
+    "skew": "skewness, biased (scipy default)",
+    "low_to_estimate": "lowest bid / buyer's estimate; NaN if no estimate or ratio outside (0, 20]"
+  },
+  "lot_rebuild": "buyer_id + firstcallfortenderdate + main_cpv_4 + round(lot_estimatedprice) + lot_bidscount; kept lots with 3..40 bids whose size equals lot_bidscount"
+}

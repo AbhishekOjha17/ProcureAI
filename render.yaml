@@ -1,0 +1,29 @@
+# Render Blueprint: New -> Blueprint -> pick this repo. Fill the env vars marked sync:false in the dashboard.
+services:
+  - type: web
+    name: countercheck-api
+    runtime: python
+    plan: free
+    rootDir: api
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_ENV
+        value: prod
+      - key: DEMO_MODE
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MCP_ADMIN_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false

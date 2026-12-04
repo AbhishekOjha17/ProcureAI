@@ -1,0 +1,20 @@
+{
+  "notebook": "01_cartel_lens_train",
+  "smoke": false,
+  "seed": 42,
+  "versions": {
+    "lightgbm": "4.6.0",
+    "sklearn": "1.6.1",
+    "python": "3.13.18"
+  },
+  "files": [
+    "pair_calibrator.joblib",
+    "pair_calibrator.json",
+    "pair_features.json",
+    "pair_metrics.json",
+    "pair_model.txt",
+    "pair_model_importance.png",
+    "pair_model_reliability.png",
+    "public_schema.json"
+  ]
+}

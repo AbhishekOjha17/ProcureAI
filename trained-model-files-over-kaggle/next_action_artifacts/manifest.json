@@ -1,0 +1,11 @@
+{
+  "notebook": "02_next_action_ppo",
+  "smoke": false,
+  "seed": 7,
+  "versions": {
+    "torch": "2.11.0+cpu",
+    "sb3": "2.9.2",
+    "onnxruntime": "1.32.0",
+    "python": "3.13.18"
+  }
+}

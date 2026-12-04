@@ -1,0 +1,24 @@
+{
+  "label": "SYNTHETIC replies; scores on template families held out of training (16 splits)",
+  "roc_auc_mean": 0.9574,
+  "roc_auc_worst": 0.7954,
+  "f1_mean": 0.9178,
+  "worst_split": [
+    "tracking",
+    "conditional"
+  ],
+  "demo_scores": {
+    "Confirmed, ships 12 Dec, tracking to follow.": 0.003,
+    "We are working on it and will try our best to update soon.": 1.0,
+    "Tentatively Friday, subject to confirmation from the plant.": 0.719,
+    "Switchgear slips to Jan 6, that date is committed in writing.": 0.012,
+    "Let me check with production and revert.": 0.996
+  },
+  "weights": {
+    "hedge_cues": 2.746,
+    "firm_cues": -0.3424,
+    "has_date": -4.5046,
+    "has_long_number": -5.8124,
+    "n_words_log": 2.9588
+  }
+}

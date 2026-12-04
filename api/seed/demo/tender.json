@@ -1,0 +1,43 @@
+{
+  "project": "Kota Data Hall, Phase 1",
+  "package": "LT Switchgear and Panels",
+  "estimate_inr": 16500000,
+  "rfq_text": "Supply, installation, testing and commissioning of LT switchgear and panels as per the attached specification. All prices shall be exclusive of GST and inclusive of freight to site. Bidders shall quote for every line item; any exclusion must be stated clearly. Delivery to site within 10 weeks of purchase order.",
+  "planted": {
+    "cover_pair": [
+      "A",
+      "C"
+    ],
+    "note": "C's labour prices = A x 1.07 on ~85% of lines; shared terms text with misspellings; same PDF author; created 12 minutes apart"
+  },
+  "vendors": {
+    "A": {
+      "name": "Shakti Electricals Pvt Ltd",
+      "city": "Jaipur",
+      "phone": "+91 141 401 2290",
+      "email": "bids@shaktielectricals.example",
+      "lead_weeks": 9
+    },
+    "B": {
+      "name": "Bharat Switchgear Works",
+      "city": "Udaipur",
+      "phone": "+91 294 252 7781",
+      "email": "tenders@bharatsgw.example",
+      "lead_weeks": 8
+    },
+    "C": {
+      "name": "Chambal Power Systems",
+      "city": "Kota",
+      "phone": "+91 744 239 6604",
+      "email": "sales@chambalpower.example",
+      "lead_weeks": 10
+    },
+    "D": {
+      "name": "Desert Grid Engineering LLP",
+      "city": "Bikaner",
+      "phone": "+91 151 220 4471",
+      "email": "office@desertgrid.example",
+      "lead_weeks": 11
+    }
+  }
+}

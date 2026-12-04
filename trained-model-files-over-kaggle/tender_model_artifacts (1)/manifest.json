@@ -1,0 +1,18 @@
+{
+  "notebook": "01b_tender_model_real_data",
+  "smoke": false,
+  "seed": 42,
+  "versions": {
+    "lightgbm": "4.6.0",
+    "sklearn": "1.6.1",
+    "python": "3.13.18"
+  },
+  "files": [
+    "tender_calibrator.json",
+    "tender_features.json",
+    "tender_metrics.json",
+    "tender_model.txt",
+    "tender_model_importance.png",
+    "tender_reference_quantiles.json"
+  ]
+}

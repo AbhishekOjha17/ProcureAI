@@ -1,0 +1,24 @@
+{
+  "features": [
+    "ratio_log_std",
+    "ratio_abs_mean",
+    "share_same_ratio",
+    "shared_rare_phrases",
+    "shared_misspellings",
+    "same_author",
+    "log_minutes_apart",
+    "same_phone",
+    "n_labour_lines"
+  ],
+  "definitions": {
+    "ratio_log_std": "std of log(price_B/price_A) over labour/install lines only",
+    "ratio_abs_mean": "|mean of that log ratio|",
+    "share_same_ratio": "share of those lines within 0.5% of the median ratio",
+    "shared_rare_phrases": "5-word shingles found in both bids but not in the RFQ/spec text",
+    "shared_misspellings": "misspelled tokens (not in dictionary) present in both bids",
+    "same_author": "PDF metadata author identical (1/0)",
+    "log_minutes_apart": "log(1 + minutes between PDF creation times)",
+    "same_phone": "same contact phone number in both bids (1/0)",
+    "n_labour_lines": "number of labour/install lines compared"
+  }
+}

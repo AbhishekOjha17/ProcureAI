@@ -1,0 +1,29 @@
+{
+  "df_full": {
+    "rows": 3861477,
+    "columns": {
+      "row_id": "int32",
+      "country": "object",
+      "tender_year": "float64",
+      "buyer_id": "object",
+      "bidder_id": "object",
+      "main_cpv_2": "object",
+      "main_cpv_3": "object",
+      "main_cpv_3x": "object",
+      "main_cpv_4": "int32",
+      "tender_publications_firstcallfortenderdate": "object",
+      "tender_publications_firstdcontractawarddate": "object",
+      "cartel_id": "object",
+      "is_cartel": "object",
+      "bid_iswinning": "object",
+      "lot_bidscount": "float64",
+      "singleb": "float64",
+      "bid_isconsortium": "object",
+      "bid_issubcontracted": "object",
+      "bid_price": "float64",
+      "lot_estimatedprice": "float64",
+      "tender_estimatedprice": "float64",
+      "tender_finalprice": "float64"
+    }
+  }
+}

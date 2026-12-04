@@ -1,0 +1,38 @@
+# Countercheck API — runtime dependencies (what Render installs).
+# Tested together on 5 Dec 2026. Python 3.12 recommended (3.11+ required by numpy 2.5).
+# No torch and no scikit-learn here on purpose: models load from plain files (see documentation/MODEL_TRAINING.md).
+
+# web + API
+opentelemetry-api==1.45.0   # fastapi 0.165 breaks with 1.46 (changed get_logger signature)
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-multipart==0.0.34
+sse-starlette==3.7.1
+
+# MCP servers (FastMCP lives inside this package)
+mcp==2.3.0
+
+# database (Neon Postgres + pgvector)
+asyncpg==0.32.0
+pgvector==0.5.1
+
+# auth
+PyJWT==2.15.1
+bcrypt==5.1.0
+
+# outbound HTTP (Groq, Gemini) + retries
+httpx==0.29.0
+tenacity==9.2.1
+
+# models and maths
+numpy==2.5.5
+lightgbm==4.7.0
+onnxruntime==1.32.0
+networkx==3.7
+
+# documents
+pdfplumber==0.11.11
+pypdf==7.2.0
+RapidFuzz==3.14.7

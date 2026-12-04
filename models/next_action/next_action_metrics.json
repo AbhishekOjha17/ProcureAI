@@ -1,0 +1,109 @@
+{
+  "label": "SIMULATED \u2014 results inside our ProcurementEnv, not field data",
+  "timesteps": 600000,
+  "table": [
+    {
+      "policy": "always_wait",
+      "episodes": 3000,
+      "mean_reward": 0.171,
+      "mean_reward_95ci": [
+        0.016,
+        0.336
+      ],
+      "on_time_rate": 0.5943,
+      "mean_days_late": 3.06,
+      "human_touches_per_po": 0.0,
+      "messages_per_po": 0.0,
+      "expedite_rate": 0.0,
+      "wasted_expedite_rate": 0.0
+    },
+    {
+      "policy": "rule_based",
+      "episodes": 3000,
+      "mean_reward": 0.504,
+      "mean_reward_95ci": [
+        0.371,
+        0.621
+      ],
+      "on_time_rate": 0.644,
+      "mean_days_late": 1.84,
+      "human_touches_per_po": 0.54,
+      "messages_per_po": 5.91,
+      "expedite_rate": 0.0303,
+      "wasted_expedite_rate": 0.0
+    },
+    {
+      "policy": "random",
+      "episodes": 3000,
+      "mean_reward": -7.641,
+      "mean_reward_95ci": [
+        -7.822,
+        -7.466
+      ],
+      "on_time_rate": 0.7847,
+      "mean_days_late": 1.92,
+      "human_touches_per_po": 10.69,
+      "messages_per_po": 7.11,
+      "expedite_rate": 0.9307,
+      "wasted_expedite_rate": 0.5843
+    },
+    {
+      "policy": "ppo",
+      "episodes": 3000,
+      "mean_reward": 1.718,
+      "mean_reward_95ci": [
+        1.65,
+        1.789
+      ],
+      "on_time_rate": 0.8563,
+      "mean_days_late": 0.42,
+      "human_touches_per_po": 0.34,
+      "messages_per_po": 2.58,
+      "expedite_rate": 0.0,
+      "wasted_expedite_rate": 0.0
+    },
+    {
+      "policy": "a2c",
+      "episodes": 3000,
+      "mean_reward": 0.161,
+      "mean_reward_95ci": [
+        0.013,
+        0.319
+      ],
+      "on_time_rate": 0.6167,
+      "mean_days_late": 2.8,
+      "human_touches_per_po": 0.0,
+      "messages_per_po": 7.29,
+      "expedite_rate": 0.0,
+      "wasted_expedite_rate": 0.0
+    }
+  ],
+  "onnx_agreement": 1.0,
+  "scenario_probe": {
+    "on_track": {
+      "follow_up_polite": 0.695,
+      "wait": 0.268,
+      "follow_up_firm": 0.027
+    },
+    "silent_vendor": {
+      "follow_up_polite": 0.796,
+      "wait": 0.161,
+      "follow_up_firm": 0.031
+    },
+    "hedgy_reply_critical": {
+      "alt_quote_or_switch": 0.48,
+      "follow_up_firm": 0.231,
+      "follow_up_polite": 0.194
+    },
+    "late_alt_ready": {
+      "alt_quote_or_switch": 0.965,
+      "escalate": 0.023,
+      "equivalent_search": 0.008
+    },
+    "late_cheap_expedite": {
+      "escalate": 0.549,
+      "follow_up_polite": 0.245,
+      "follow_up_firm": 0.138
+    }
+  }
+}

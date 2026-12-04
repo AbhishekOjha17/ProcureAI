@@ -1,0 +1,57 @@
+{
+  "model": "tender_model",
+  "label": "MEASURED on real public cartel data (Zenodo 17595875), lots rebuilt from buyer+date+CPV+estimate",
+  "features": "price screens only (no country, sector or year)",
+  "lots": 155335,
+  "cartel_lots": 1171,
+  "base_rate": 0.0075,
+  "cv": "StratifiedGroupKFold(5) grouped by buyer",
+  "roc_auc": 0.6165,
+  "roc_auc_95ci": [
+    0.6011,
+    0.633
+  ],
+  "pr_auc": 0.0177,
+  "precision_top10pct": 0.0185,
+  "lift_top10pct": 2.46,
+  "brier_calibrated": 0.0074,
+  "best_iterations": [
+    56,
+    68,
+    55,
+    205,
+    5
+  ],
+  "lot_rebuild_match_share": 0.4398,
+  "comparison_with_context_roc_auc": 0.9529,
+  "leave_one_country_out": [
+    {
+      "country": "SE",
+      "lots": 27211,
+      "cartel_lots": 150,
+      "roc_auc": 0.3903
+    },
+    {
+      "country": "ES",
+      "lots": 20092,
+      "cartel_lots": 813,
+      "roc_auc": 0.5521
+    },
+    {
+      "country": "LV",
+      "lots": 7299,
+      "cartel_lots": 115,
+      "roc_auc": 0.501
+    }
+  ],
+  "shap_mean_abs": {
+    "cv": 0.09718,
+    "n_bids": 0.09498,
+    "kurt": 0.05572,
+    "skew": 0.05272,
+    "spread": 0.0497,
+    "diffp": 0.03584,
+    "rd": 0.03478,
+    "low_to_estimate": 0.02089
+  }
+}

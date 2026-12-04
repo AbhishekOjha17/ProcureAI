@@ -1,0 +1,103 @@
+{
+  "obs": [
+    {
+      "name": "days_to_need",
+      "scale": 60.0,
+      "meaning": "days until the site needs the item (negative = already late)"
+    },
+    {
+      "name": "days_to_promise",
+      "scale": 60.0,
+      "meaning": "days until the vendor's current promised date"
+    },
+    {
+      "name": "belief_slip",
+      "scale": 30.0,
+      "meaning": "our estimate of how late it will be beyond the promise (days)"
+    },
+    {
+      "name": "vendor_on_time_rate",
+      "scale": 1.0,
+      "meaning": "vendor's past on-time share (track_record skill)"
+    },
+    {
+      "name": "days_since_reply",
+      "scale": 14.0,
+      "meaning": "days since the vendor last replied"
+    },
+    {
+      "name": "followups_sent",
+      "scale": 6.0,
+      "meaning": "follow-ups already sent on this PO"
+    },
+    {
+      "name": "escalated",
+      "scale": 1.0,
+      "meaning": "1 if a person is already involved"
+    },
+    {
+      "name": "alt_ready",
+      "scale": 1.0,
+      "meaning": "1 if an alternative quote/equivalent is in hand"
+    },
+    {
+      "name": "alt_lead_days",
+      "scale": 60.0,
+      "meaning": "lead time of that alternative (0 if none)"
+    },
+    {
+      "name": "expedite_fee",
+      "scale": 0.3,
+      "meaning": "expedite fee as a share of PO value"
+    },
+    {
+      "name": "criticality",
+      "scale": 1.0,
+      "meaning": "how much a day late hurts (critical_items skill)"
+    },
+    {
+      "name": "last_reply_hedge",
+      "scale": 1.0,
+      "meaning": "hedge score of the last reply (notebook 03), 0 = firm, 1 = evasive"
+    }
+  ],
+  "clip": [
+    -3,
+    3
+  ],
+  "actions": [
+    "wait",
+    "follow_up_polite",
+    "follow_up_firm",
+    "escalate",
+    "alt_quote_or_switch",
+    "expedite",
+    "equivalent_search"
+  ],
+  "needs_human": [
+    "escalate",
+    "expedite",
+    "equivalent_search"
+  ],
+  "irreversible": [
+    "expedite",
+    "alt_quote_or_switch (when switching)"
+  ],
+  "costs": {
+    "late_day": 1.0,
+    "polite": 0.03,
+    "firm": 0.08,
+    "firm_strain": 0.02,
+    "escalate": 0.6,
+    "alt_ask": 0.1,
+    "switch": 1.5,
+    "expedite_k": 25.0,
+    "equiv": 0.8,
+    "on_time_bonus": 3.0,
+    "wasted_expedite": 2.0
+  },
+  "onnx": {
+    "input": "obs float32 [batch,12] (already divided by scale, clipped)",
+    "output": "logits [batch,7]"
+  }
+}

@@ -1,0 +1,308 @@
+-- Countercheck schema, Round 1. Safe to run many times (IF NOT EXISTS everywhere).
+-- Run with:  python -m app.db.migrate
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- pgvector: Neon has it. If a local Postgres lacks it, we skip the vector column instead of failing.
+DO $$ BEGIN
+  CREATE EXTENSION IF NOT EXISTS vector;
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'pgvector not available here; doc_chunks.embedding will be skipped';
+END $$;
+
+-- ---------- access ----------
+CREATE TABLE IF NOT EXISTS orgs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS roles (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES orgs(id),
+  name text NOT NULL,
+  approval_limit_inr numeric NOT NULL DEFAULT 0,
+  UNIQUE (org_id, name)
+);
+CREATE TABLE IF NOT EXISTS users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES orgs(id),
+  role_id uuid NOT NULL REFERENCES roles(id),
+  email text NOT NULL UNIQUE,
+  name text NOT NULL,
+  password_hash text NOT NULL,
+  is_admin boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS skills (
+  id text PRIMARY KEY,                       -- e.g. auditor.cartel_lens
+  agent text NOT NULL,
+  name text NOT NULL,
+  description text NOT NULL,
+  irreversible boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'real',       -- real | stub
+  version text NOT NULL DEFAULT '1.0.0'
+);
+CREATE TABLE IF NOT EXISTS role_skill_access (
+  role_id uuid NOT NULL REFERENCES roles(id),
+  skill_id text NOT NULL REFERENCES skills(id),
+  level smallint NOT NULL DEFAULT 0,         -- 0 off, 1 view, 2 run, 3 run + approve
+  PRIMARY KEY (role_id, skill_id)
+);
+CREATE TABLE IF NOT EXISTS role_data_scopes (
+  role_id uuid NOT NULL REFERENCES roles(id),
+  scope text NOT NULL,                       -- projects | vendor_prices | vendor_email
+  value text NOT NULL,                       -- all | assigned | hidden | visible
+  PRIMARY KEY (role_id, scope)
+);
+CREATE TABLE IF NOT EXISTS api_keys (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES orgs(id),
+  role_id uuid NOT NULL REFERENCES roles(id),
+  name text NOT NULL,
+  key_prefix text NOT NULL,
+  key_hash text NOT NULL UNIQUE,
+  daily_quota integer NOT NULL DEFAULT 500,
+  revoked boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS api_key_usage (
+  api_key_id uuid NOT NULL REFERENCES api_keys(id),
+  day date NOT NULL,
+  calls integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (api_key_id, day)
+);
+
+-- ---------- domain ----------
+CREATE TABLE IF NOT EXISTS projects (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES orgs(id),
+  name text NOT NULL,
+  meta jsonb NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS project_members (
+  project_id uuid NOT NULL REFERENCES projects(id),
+  user_id uuid NOT NULL REFERENCES users(id),
+  PRIMARY KEY (project_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS vendors (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES orgs(id),
+  name text NOT NULL,
+  short text NOT NULL,                       -- A, B, C, D in the demo
+  email text,
+  phone text,
+  on_time_rate numeric                       -- from track record, 0..1
+);
+CREATE TABLE IF NOT EXISTS packages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id uuid NOT NULL REFERENCES projects(id),
+  name text NOT NULL,
+  stage text NOT NULL DEFAULT 'bids_in',
+  need_by date,
+  estimate_inr numeric,
+  rfq_text text NOT NULL DEFAULT ''          -- the buyer's own wording, removed before text matching
+);
+CREATE TABLE IF NOT EXISTS documents (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id uuid NOT NULL REFERENCES projects(id),
+  kind text NOT NULL,                        -- bid | spec | email | delivery_note
+  filename text NOT NULL,
+  sha256 text NOT NULL,
+  content bytea NOT NULL,
+  pdf_meta jsonb NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS doc_chunks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  document_id uuid NOT NULL REFERENCES documents(id),
+  page integer NOT NULL,
+  text text NOT NULL
+);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
+    ALTER TABLE doc_chunks ADD COLUMN IF NOT EXISTS embedding vector(768);
+  END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS bids (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  package_id uuid NOT NULL REFERENCES packages(id),
+  vendor_id uuid NOT NULL REFERENCES vendors(id),
+  document_id uuid REFERENCES documents(id),
+  total numeric,
+  currency text NOT NULL DEFAULT 'INR',
+  UNIQUE (package_id, vendor_id)
+);
+CREATE TABLE IF NOT EXISTS bid_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  bid_id uuid NOT NULL REFERENCES bids(id),
+  line_no integer NOT NULL,
+  item_code text NOT NULL,
+  description text NOT NULL,
+  kind text NOT NULL,                        -- equipment | labour
+  qty numeric NOT NULL,
+  unit text NOT NULL,
+  unit_price numeric,                        -- NULL = excluded / not quoted
+  status text NOT NULL DEFAULT 'included',   -- included | excluded | not_mentioned
+  page integer,
+  UNIQUE (bid_id, line_no)
+);
+CREATE TABLE IF NOT EXISTS purchase_orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  package_id uuid NOT NULL REFERENCES packages(id),
+  vendor_id uuid NOT NULL REFERENCES vendors(id),
+  item text NOT NULL,
+  amount_inr numeric NOT NULL,
+  need_by date NOT NULL,
+  promised_date date NOT NULL,
+  criticality numeric NOT NULL DEFAULT 0.5,
+  expedite_fee_share numeric NOT NULL DEFAULT 0.1,
+  status text NOT NULL DEFAULT 'open',
+  state jsonb NOT NULL DEFAULT '{}'          -- follow-ups sent, escalated, alt quote...
+);
+CREATE TABLE IF NOT EXISTS vendor_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  vendor_id uuid NOT NULL REFERENCES vendors(id),
+  po_id uuid REFERENCES purchase_orders(id),
+  package_id uuid REFERENCES packages(id),
+  direction text NOT NULL,                   -- out | in
+  body text NOT NULL,
+  hedge numeric,
+  at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ---------- work ----------
+CREATE TABLE IF NOT EXISTS jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id uuid REFERENCES projects(id),
+  goal text NOT NULL,
+  template text,
+  status text NOT NULL DEFAULT 'queued',     -- queued running waiting_human waiting_external done failed cancelled
+  principal jsonb NOT NULL,                  -- who started it: {kind, id, role_id}
+  permission_snapshot jsonb NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS job_steps (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id uuid NOT NULL REFERENCES jobs(id),
+  step_key text NOT NULL,                    -- s1, s2 ...
+  skill_id text NOT NULL REFERENCES skills(id),
+  input jsonb NOT NULL DEFAULT '{}',
+  depends_on text[] NOT NULL DEFAULT '{}',
+  status text NOT NULL DEFAULT 'pending',    -- pending ready running done waiting_human waiting_external failed
+  attempt integer NOT NULL DEFAULT 0,
+  output jsonb,
+  error text,
+  idempotency_key text UNIQUE,
+  locked_by text,
+  locked_until timestamptz,
+  wake_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz,
+  UNIQUE (job_id, step_key)
+);
+CREATE INDEX IF NOT EXISTS job_steps_ready ON job_steps (status, created_at);
+CREATE TABLE IF NOT EXISTS findings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id uuid REFERENCES jobs(id),
+  step_id uuid REFERENCES job_steps(id),
+  project_id uuid REFERENCES projects(id),
+  skill_id text NOT NULL,
+  kind text NOT NULL,
+  title text NOT NULL,
+  payload jsonb NOT NULL DEFAULT '{}',
+  confidence numeric,
+  needs_human boolean NOT NULL DEFAULT false,
+  reason text,
+  sources jsonb NOT NULL DEFAULT '[]',
+  status text NOT NULL DEFAULT 'open',       -- open dismissed resolved
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS approvals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  finding_id uuid REFERENCES findings(id),
+  job_id uuid REFERENCES jobs(id),
+  step_id uuid REFERENCES job_steps(id),
+  action text NOT NULL,                      -- send_question | send_followup | expedite | switch_vendor
+  payload jsonb NOT NULL DEFAULT '{}',
+  amount_inr numeric NOT NULL DEFAULT 0,
+  required_count integer NOT NULL DEFAULT 1,
+  approved_by uuid[] NOT NULL DEFAULT '{}',
+  status text NOT NULL DEFAULT 'pending',    -- pending approved rejected
+  reason text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS outbox (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  idempotency_key text NOT NULL UNIQUE,
+  kind text NOT NULL,                        -- email | notification
+  payload jsonb NOT NULL,
+  status text NOT NULL DEFAULT 'pending',    -- pending sent failed
+  attempts integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS notifications (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  finding_id uuid REFERENCES findings(id),
+  role_id uuid REFERENCES roles(id),
+  level integer NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'open',
+  escalate_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ---------- record ----------
+CREATE TABLE IF NOT EXISTS ledger_events (
+  id bigserial PRIMARY KEY,
+  at timestamptz NOT NULL DEFAULT now(),
+  project_id uuid,
+  actor_type text NOT NULL,                  -- user | api_key | agent | system
+  actor_id text NOT NULL,
+  event_type text NOT NULL,
+  subject text NOT NULL,
+  payload jsonb NOT NULL DEFAULT '{}',
+  prev_hash text,
+  hash text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trace_spans (
+  span_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  parent_span_id uuid,
+  job_id uuid,
+  step_id uuid,
+  lane text NOT NULL,                        -- conductor auditor tracker receiver scout herald human llm model
+  name text NOT NULL,
+  started_at timestamptz NOT NULL,
+  ended_at timestamptz,
+  status text NOT NULL DEFAULT 'ok',
+  decision jsonb,
+  attrs jsonb NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS trace_spans_job ON trace_spans (job_id, started_at);
+CREATE TABLE IF NOT EXISTS llm_cache (
+  key text PRIMARY KEY,
+  model text NOT NULL,
+  response jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id uuid,
+  step_id uuid,
+  skill_id text,
+  provider text NOT NULL,
+  model text NOT NULL,
+  task text NOT NULL,
+  tokens_in integer NOT NULL DEFAULT 0,
+  tokens_out integer NOT NULL DEFAULT 0,
+  cache_hit boolean NOT NULL DEFAULT false,
+  replay boolean NOT NULL DEFAULT false,
+  latency_ms integer NOT NULL DEFAULT 0,
+  error text,
+  at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS replays (
+  task text NOT NULL,
+  key text NOT NULL,                         -- usually the llm_cache key
+  response jsonb NOT NULL,
+  PRIMARY KEY (task, key)
+);

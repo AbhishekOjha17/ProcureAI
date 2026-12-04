@@ -1,0 +1,10 @@
+{
+  "notebook": "03_hedge_classifier",
+  "smoke": false,
+  "seed": 11,
+  "versions": {
+    "sklearn": "1.6.1",
+    "python": "3.13.18"
+  },
+  "usage": "hedge_model.json -> featurize(text) -> sigmoid(intercept + coef . x)"
+}
