@@ -343,3 +343,46 @@ async def demo_advance(body: AdvanceIn, p: core.Principal = Depends(require_admi
     if not settings().demo_mode:
         raise HTTPException(403, "demo mode is off")
     return {"clock": clock.advance(body.days).isoformat()}
+
+
+# ------------------------------------------------------------------ package: latest results per skill (Package workspace)
+@router.get("/packages/{package_id}/latest")
+async def package_latest(package_id: uuid.UUID, p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        rows = await c.fetch(
+            """SELECT DISTINCT ON (s.skill_id) s.skill_id, s.output, s.finished_at, s.job_id
+               FROM job_steps s WHERE s.status='done' AND s.input->>'package_id' = $1
+               ORDER BY s.skill_id, s.finished_at DESC""", str(package_id))
+        appr = _j(await c.fetch(
+            """SELECT a.id, a.action, a.status, a.payload, a.created_at FROM approvals a JOIN job_steps s ON s.id=a.step_id
+               WHERE s.input->>'package_id' = $1 ORDER BY a.created_at DESC LIMIT 5""", str(package_id)))
+    return {"results": {r["skill_id"]: {"output": r["output"], "finished_at": str(r["finished_at"]), "job_id": str(r["job_id"])}
+                        for r in rows}, "approvals": appr}
+
+
+# ------------------------------------------------------------------ admin: role x skill grid
+@router.get("/admin/access")
+async def admin_access(p: core.Principal = Depends(require_admin)):
+    async with pool().acquire() as c:
+        roles = _j(await c.fetch("SELECT id, name, approval_limit_inr FROM roles ORDER BY name"))
+        skills = _j(await c.fetch("SELECT id, agent, name, status FROM skills ORDER BY agent, name"))
+        grid = _j(await c.fetch("SELECT role_id, skill_id, level FROM role_skill_access"))
+        scopes = _j(await c.fetch("SELECT role_id, scope, value FROM role_data_scopes"))
+    return {"roles": roles, "skills": skills, "grid": grid, "scopes": scopes}
+
+
+class LevelIn(BaseModel):
+    level: int
+
+
+@router.put("/admin/access/{role_id}/{skill_id}")
+async def admin_set_level(role_id: uuid.UUID, skill_id: str, body: LevelIn, p: core.Principal = Depends(require_admin)):
+    if body.level not in (0, 1, 2, 3):
+        raise HTTPException(400, "level must be 0..3")
+    async with pool().acquire() as c, c.transaction():
+        old = await c.fetchval("SELECT level FROM role_skill_access WHERE role_id=$1 AND skill_id=$2", role_id, skill_id)
+        await c.execute("""INSERT INTO role_skill_access VALUES ($1,$2,$3)
+                           ON CONFLICT (role_id, skill_id) DO UPDATE SET level=EXCLUDED.level""", role_id, skill_id, body.level)
+        await ledger.append(c, actor_type="user", actor_id=p.id, event_type="access_changed", subject=f"{role_id}:{skill_id}",
+                            payload={"from": old, "to": body.level})
+    return {"ok": True, "from": old, "to": body.level}
