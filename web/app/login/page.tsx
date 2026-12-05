@@ -18,7 +18,7 @@ export default function Login() {
   return (
     <div className="login">
       <div className="login-side">
-        <div className="brand" style={{ margin: 0 }}><i />Countercheck</div>
+        <img src="/precureai-logo.png" alt="ProcureAI" style={{ height: 40, width: "auto", alignSelf: "flex-start" }} />
         <p className="login-line">Vendors make claims.<br />We check the record.</p>
       </div>
       <div className="login-main">

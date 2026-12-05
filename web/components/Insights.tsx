@@ -59,9 +59,9 @@ export default function Insights() {
   const cheapest = [...per].sort((a, b) => a.total - b.total)[0];
   const spreadPct = per.length > 1 ? (100 * (Math.max(...per.map((p) => p.fair)) - Math.min(...per.map((p) => p.fair)))) / Math.min(...per.map((p) => p.fair)) : 0;
   const late = (d.orders || []).filter((o: any) => o.p_late > 0.5);
-  const show = (e: React.MouseEvent, t: string) => { const r = (e.currentTarget as Element).closest(".card")!.getBoundingClientRect(); setTip({ x: e.clientX - r.left + 12, y: e.clientY - r.top + 12, t }); };
+  const show = (e: React.MouseEvent, t: string) => setTip({ x: e.clientX + 14, y: e.clientY + 14, t });
   const hide = () => setTip(null);
-  const Tooltip = () => tip ? <div className="ttip" style={{ left: tip.x, top: tip.y }}>{tip.t.split("\n").map((l, i) => <div key={i}>{l}</div>)}</div> : null;
+  const Tooltip = () => null;
 
   // CTA: the single most useful next move the data supports
   const cta = cheapest && best && cheapest.v !== best.v
@@ -126,6 +126,7 @@ export default function Insights() {
       <div style={{ flex: 1, minWidth: 260 }}><div style={{ color: "#9ba1aa", fontSize: 12.5, marginBottom: 6 }}>Next best move</div><div style={{ fontSize: 19, fontWeight: 600, letterSpacing: "-0.01em", lineHeight: 1.35, maxWidth: 720 }}>{cta.text}</div></div>
       <Link href={cta.go} className="btn light">{cta.label}</Link>
     </div>
+    {tip && <div className="ttip" style={{ position: "fixed", left: tip.x, top: tip.y }}>{tip.t.split("\n").map((l, i) => <div key={i}>{l}</div>)}</div>}
   </>);
 }
 

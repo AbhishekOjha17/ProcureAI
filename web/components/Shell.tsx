@@ -20,7 +20,7 @@ export default async function Shell({ children, active, dark }: { children: Reac
   return (
     <div className="shell">
       <nav className="side">
-        <div className="brand"><i />Countercheck</div>
+        <div className="brand"><img src="/precureai-logo.png" alt="ProcureAI" style={{ height: 30, width: "auto" }} /></div>
         {NAV.map(([href, label, Icon]) => (<Link key={href} href={href} className={`nav ${active === href ? "on" : ""}`}><Icon size={16} strokeWidth={1.8} />{label}</Link>))}
         <div className="sec"><span>Agents</span><Settings2 size={12} /></div>
         <SideAgents />
