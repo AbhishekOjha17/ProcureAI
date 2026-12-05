@@ -1,4 +1,6 @@
 "use client";
+import Gate from "./Gate";
+import TaskTree from "./TaskTree";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api, inr, waitForJob } from "@/lib/api";
@@ -17,6 +19,7 @@ export default function PackageWorkspace({ id }: { id: string }) {
   const [jobId, setJobId] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [showUpload, setShowUpload] = useState(false);
+  const [liveJob, setLiveJob] = useState("");
 
   const load = useCallback(async () => {
     const [p, l] = await Promise.all([api(`packages/${id}`), api(`packages/${id}/latest`)]);
@@ -26,10 +29,10 @@ export default function PackageWorkspace({ id }: { id: string }) {
   useEffect(() => { load().catch((e) => setErr(e.message)); }, [load]);
 
   async function runChecks() {
-    setBusy("Running Auditor: leveling, Cartel Lens, One Question…"); setErr("");
+    setBusy("run"); setErr("");
     try {
       const { job_id } = await api("jobs", { json: { template: "check_bids", args: { package_id: id } } });
-      setJobId(job_id); await waitForJob(job_id); await load();
+      setJobId(job_id); setLiveJob(job_id); await waitForJob(job_id); await load();
     } catch (e: any) { setErr(e.message); } finally { setBusy(""); }
   }
 
@@ -39,13 +42,13 @@ export default function PackageWorkspace({ id }: { id: string }) {
     <div className="row between">
       <div><h1>{pkg.name}</h1><p className="sub">{pkg.bids.length} bids · need by {pkg.need_by} · estimate {inr(pkg.estimate_inr)}</p></div>
       <div className="row">
-        <button className="btn ghost" onClick={() => setShowUpload(!showUpload)}>Upload PDF</button>
+        <Gate skill="auditor.bid_leveling"><button className="btn ghost" onClick={() => setShowUpload(!showUpload)}>Upload PDF</button></Gate>
         {jobId && <Link className="btn ghost" href={`/anatomy/${jobId}`}>See how agents decided →</Link>}
-        <button className="btn" onClick={runChecks} disabled={!!busy}>{busy ? "Running…" : "Run checks"}</button>
+        <Gate skill="auditor.bid_leveling"><button className="btn" onClick={runChecks} disabled={!!busy}>{busy ? "Running…" : "Run checks"}</button></Gate>
       </div>
     </div>
     {showUpload && <UploadBid packageId={id} projectId={pkg.project_id} onDone={load} onClose={() => setShowUpload(false)} />}
-    {busy && <p className="callout info">{busy}</p>}
+    {liveJob && <div style={{ marginBottom: 14 }}><TaskTree jobId={liveJob} title="Auditor is checking the bids" onDone={() => setTimeout(() => setLiveJob(""), 4000)} /></div>}
     {err && <p className="err">{err}</p>}
     <div className="grid g4" style={{ marginBottom: 6, gridTemplateColumns: `repeat(${Math.min(Math.max(pkg.bids.length, 4), 6)}, 1fr)` }}>
       {pkg.bids.map((b: any) => (<div key={b.id} className="card"><div className="row between"><b>Bid {b.short}</b>

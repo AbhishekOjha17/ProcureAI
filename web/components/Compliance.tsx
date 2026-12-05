@@ -1,4 +1,6 @@
 "use client";
+import Gate from "./Gate";
+import TaskTree from "./TaskTree";
 import Tip from "./Tip";
 import { useState } from "react";
 import { runSkill } from "@/lib/api";
@@ -11,10 +13,11 @@ export default function Compliance({ packageId }: { packageId: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [job, setJob] = useState("");
 
   async function run() {
     setBusy(true); setErr("");
-    try { setEnv((await runSkill("auditor.compliance", { package_id: packageId })).env); }
+    try { setEnv((await runSkill("auditor.compliance", { package_id: packageId }, setJob)).env); }
     catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
   const r = env?.result;
@@ -22,8 +25,9 @@ export default function Compliance({ packageId }: { packageId: string }) {
   return (<div className="card">
     <div className="row between">
       <div><h2>Spec compliance <Tip t="Every numbered spec clause checked against every bid. Numbers and line items by code, unclear clauses by the LLM with a verified quote. Click a cell for the exact words." /></h2></div>
-      <div className="row"><Label kind="demo" /><button className="btn" onClick={run} disabled={busy}>{busy ? "Checking…" : r ? "Check again" : "Check against spec"}</button></div>
+      <div className="row"><Label kind="demo" /><Gate skill="auditor.compliance"><button className="btn" onClick={run} disabled={busy}>{busy ? "Checking…" : r ? "Check again" : "Check against spec"}</button></Gate></div>
     </div>
+    {busy && job && <div style={{ margin: "10px 0" }}><TaskTree jobId={job} title="Auditor is reading the spec" /></div>}
     {err && <p className="err">{err}</p>}
     {env && !r?.clauses?.length && <p className="callout info">{env.reason}</p>}
     {r?.clauses?.length > 0 && (<>

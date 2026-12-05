@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+
+from app.skills.conductor.chartkit import RULES
 import re
 import uuid
 from decimal import Decimal
@@ -90,7 +92,7 @@ def _prompt(inp: AnalyzeIn, rows: list[dict], prev: tuple[str, str] | None) -> l
            f"Rules: read /home/user/input/data.json (a list of dicts, {len(rows)} rows). pandas and matplotlib are available. "
            "No network, no installs. Write /home/user/output/result.json with keys \"answer\" (short string) and "
            "\"table\" (list of dicts, at most 50 rows). Optionally save a chart to /home/user/output/chart.png. "
-           "Print nothing secret. Reply with the script only, no explanation.\n\n"
+           "Print nothing secret. Reply with the script only, no explanation.\n\n" + RULES + "\n\n"
            f"Columns: {cols}\nSample rows: {json.dumps(rows[:3], default=str)}")
     if prev:
         msg += f"\n\nYour previous script failed.\nScript:\n{prev[0][:6000]}\nError:\n{prev[1][-2000:]}\nFix it."
@@ -107,9 +109,12 @@ def _good(run: dict) -> bool:
        description="Answer a data question by writing a Python script, running it in an isolated cloud sandbox and "
                    "returning the answer, a table and an optional chart. Honours the role's price visibility.")
 async def analyze(ctx: SkillContext, inp: AnalyzeIn) -> Envelope:
+    from app.skills.conductor.chartkit import CHARTKIT_SRC, pick_dataset
+    dataset, switch_note = pick_dataset(inp.question, inp.dataset)
+    inp = inp.model_copy(update={"dataset": dataset})
     rows = await load_rows(ctx, inp)
     columns = list(rows[0].keys()) if rows else []
-    files = {"data.json": json.dumps(rows).encode()}
+    files = {"data.json": json.dumps(rows).encode(), "cc_chart.py": CHARTKIT_SRC.encode()}
     src = [Source(kind="row", ref=f"dataset:{inp.dataset}")]
     attempts, script, run, prev = 0, "", None, None
     async with ctx.tracer.span("conductor", "analysis_script") as sp:
@@ -131,7 +136,7 @@ async def analyze(ctx: SkillContext, inp: AnalyzeIn) -> Envelope:
     decision = {"dataset": inp.dataset, "rows": len(rows), "attempts": attempts, "exit_code": run["exit_code"]}
 
     if run["backend"] == "unavailable":
-        return Envelope(result={"configured": False, "answer": None, "table": [], "script": script, "run_id": run["run_id"],
+        return Envelope(result={"configured": False, "answer": None, "table": [], "script": script, "run_id": run["run_id"], "note": switch_note,
                                 "artifact_ids": [], "expires_at": None, "stdout_tail": run["stderr"][-500:]},
                         sources=src, confidence=0.0, needs_human=True, reason="E2B_API_KEY not set",
                         meta={"label": "demo", "decision": decision})
@@ -146,7 +151,7 @@ async def analyze(ctx: SkillContext, inp: AnalyzeIn) -> Envelope:
     result = {"configured": True, "answer": result_json["answer"] if ok else None,
               "table": result_json["table"][:50] if ok else [], "script": script, "run_id": run["run_id"],
               "artifact_ids": artifact_ids, "expires_at": expires.isoformat() if expires else None,
-              "stdout_tail": (run["stdout"] or run["stderr"])[-500:]}
+              "stdout_tail": (run["stdout"] or run["stderr"])[-500:], "dataset": inp.dataset, "note": switch_note}
     if ok:
         result["claims"] = [{"text": result_json["answer"], "sources": [s.model_dump() for s in src]}]
     return Envelope(result=result, sources=src, confidence=0.7 if ok else 0.0, needs_human=not ok,

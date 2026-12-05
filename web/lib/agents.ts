@@ -7,7 +7,8 @@ export const AGENTS: Record<string, { color: string; does: string }> = {
   herald: { color: "#e5484d", does: "Tells the right person" },
   receiver: { color: "#8e8e93", does: "Checks deliveries on arrival" },
 };
-export const agentOf = (s?: string | null) => (s || "").replace(/^agent:/, "").split(".")[0];
+const OWNER: Record<string, string> = { records: "auditor", docs: "scout" };
+export const agentOf = (s?: string | null) => { const a = (s || "").replace(/^agent:/, "").split(".")[0]; return OWNER[a] || a; };
 export const colorOf = (a?: string | null) => AGENTS[agentOf(a)]?.color || "#9aa1ab";
 export function ago(iso?: string | null) {
   if (!iso) return "never";

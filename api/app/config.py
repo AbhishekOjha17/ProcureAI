@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     storage_budget_mb: int = 400
     max_upload_mb: int = 8
     telegram_bot_token: str = ""
+    company_name: str = "Countercheck"
+    team_name: str = "Countercheck team"
+    company_address: str = "IIIT Kota, Rajasthan"
+    sarvam_api_key: str = ""
+    deepgram_api_key: str = ""
     telegram_webhook_secret: str = ""
     public_base_url: str = ""
     # list prices used ONLY to show "what this would cost if paid" (USD per 1M tokens, Groq pricing page, 1 Dec 2026)

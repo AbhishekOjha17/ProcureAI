@@ -426,3 +426,48 @@ CREATE TABLE IF NOT EXISTS telegram_links (chat_id bigint PRIMARY KEY, user_id u
   username text, linked_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS telegram_link_codes (code text PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   expires_at timestamptz NOT NULL);
+
+-- phase 5: what each Telegram message was about, so a reply acts on that exact message
+CREATE TABLE IF NOT EXISTS telegram_messages (chat_id bigint NOT NULL, message_id bigint NOT NULL, kind text NOT NULL, ref text,
+  created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (chat_id, message_id));
+
+-- phase 5: records from other systems (goods receipts, invoices) and the links between them
+ALTER TABLE vendors ADD COLUMN IF NOT EXISTS gstin text;
+CREATE TABLE IF NOT EXISTS goods_receipts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES orgs(id),
+  grn_no text NOT NULL,
+  received_on date NOT NULL,
+  description text NOT NULL,
+  qty numeric NOT NULL,
+  unit text NOT NULL,
+  supplier_text text NOT NULL,
+  source text NOT NULL DEFAULT 'synthetic'
+);
+CREATE TABLE IF NOT EXISTS invoices (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES orgs(id),
+  invoice_no text NOT NULL,
+  invoice_date date NOT NULL,
+  supplier_gstin text,
+  supplier_text text NOT NULL,
+  line_description text NOT NULL,
+  qty numeric NOT NULL,
+  unit text NOT NULL,
+  amount_inr numeric NOT NULL,
+  source text NOT NULL DEFAULT 'synthetic'
+);
+CREATE TABLE IF NOT EXISTS record_links (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES orgs(id),
+  kind_a text NOT NULL,                      -- purchase_order
+  id_a uuid NOT NULL,
+  kind_b text NOT NULL,                      -- bid_line | goods_receipt | invoice | vendor_message
+  id_b uuid NOT NULL,
+  confidence numeric NOT NULL,
+  method text NOT NULL,
+  reasons jsonb NOT NULL DEFAULT '[]',
+  status text NOT NULL DEFAULT 'auto',       -- auto | needs_review | confirmed | rejected
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (org_id, kind_a, id_a, kind_b, id_b)
+);

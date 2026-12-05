@@ -29,8 +29,9 @@ export async function waitForJob(jobId: string, timeoutMs = 60000): Promise<any>
 }
 
 // Run one skill as a traced job (shows in Agent anatomy; proposals become approvals). Returns the step's envelope.
-export async function runSkill(skill: string, input: Record<string, unknown>): Promise<{ env: any; jobId: string }> {
+export async function runSkill(skill: string, input: Record<string, unknown>, onJob?: (id: string) => void): Promise<{ env: any; jobId: string }> {
   const { job_id } = await api("jobs", { json: { template: "single", args: { skill, input } } });
+  onJob?.(job_id);
   const j = await waitForJob(job_id, 120000);
   const step = (j.steps || [])[0];
   if (!step?.output) throw new Error(step?.error || `the ${skill} step did not finish (${j.status})`);

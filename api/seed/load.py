@@ -133,6 +133,8 @@ async def main() -> None:
                                    proj, code, name, dur, deps, po)
             from seed.history import seed_history   # past deliveries per vendor (synthetic, labelled) for lead-time ranges
             await seed_history(conn, org)
+            from seed.records import seed_records   # goods receipts + invoices from "other systems" (synthetic, messy on purpose)
+            await seed_records(conn, org)
             # fresh data: every agent wakes up right away and looks at it
             await conn.execute("UPDATE agent_schedules SET next_run_at=now() + CASE WHEN task='digest' THEN interval '2 minutes' ELSE interval '0' END, last_summary=NULL, last_status=NULL, last_run_at=NULL")
             raw = "cc_live_" + secrets.token_urlsafe(24)

@@ -1,4 +1,5 @@
 "use client";
+import Gate from "./Gate";
 // Each agent: what it does, when it wakes, what it did last. Run it now, or switch a task off (admins).
 import { useEffect, useState } from "react";
 import { Play, Send } from "lucide-react";
@@ -59,7 +60,7 @@ export default function AgentsPage({ admin }: { admin: boolean }) {
               {EVERY.map((m) => <option key={m} value={m}>{every(m)}</option>)}</select> : <span>{every(t.every_minutes)}</span>}
             <span>· next {t.enabled ? ago(t.next_run_at) : "off"}</span></div>
           {t.last_summary && <div style={{ fontSize: 12.5, margin: "4px 0 6px" }}>{t.last_summary} <span className="note">· {ago(t.last_run_at)}</span></div>}
-          <button className="btn ghost small" disabled={busy === `${a.agent}.${t.task}`} onClick={() => run(a.agent, t.task)}><Play size={12} />{busy === `${a.agent}.${t.task}` ? "Working…" : "Run now"}</button>
+          <Gate skill="auditor.bid_leveling" need={3}><button className="btn ghost small" disabled={busy === `${a.agent}.${t.task}`} onClick={() => run(a.agent, t.task)}><Play size={12} />{busy === `${a.agent}.${t.task}` ? "Working…" : "Run now"}</button></Gate>
         </div>))}
       </div>))}
     </div>

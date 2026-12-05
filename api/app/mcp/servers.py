@@ -15,6 +15,7 @@ from app.auth.deps import principal_from_api_key
 from app.harness import core
 
 AGENTS = ["conductor", "scout", "auditor", "tracker", "receiver"]
+OWNER = {"records": "auditor", "docs": "scout"}   # skills whose id prefix is a capability, not an agent
 
 
 def _tool_for(m: core.Manifest):
@@ -49,7 +50,8 @@ def build() -> dict[str, MCPServer]:
                             "Every result is an envelope {result, sources, confidence, needs_human, reason, meta}.")
                for a in AGENTS}
     for m in core.REGISTRY.values():
-        servers[m.agent].add_tool(_tool_for(m), name=m.name, description=m.description)
+        servers[OWNER.get(m.agent, m.agent) if OWNER.get(m.agent, m.agent) in servers else "conductor"].add_tool(
+            _tool_for(m), name=m.name, description=m.description)
     _conductor_tools(servers["conductor"])
     return servers
 

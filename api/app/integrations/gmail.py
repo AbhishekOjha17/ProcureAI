@@ -52,7 +52,8 @@ def _result(status: str, reason: str | None = None, message_id: str | None = Non
 
 
 async def send_email(to: str, subject: str, body: str, *, thread_id: str | None = None,
-                     in_reply_to: str | None = None) -> dict:
+                     in_reply_to: str | None = None, attachments: list[tuple[str, bytes, str]] | None = None) -> dict:
+    """attachments: (filename, bytes, mime type). Every email gets the company banner (HTML) plus a plain-text copy."""
     # hard safety rule: only allow-listed recipients; an empty list blocks everything
     if (to or "").strip().lower() not in settings().allowed_recipients():
         return _result("blocked", "recipient not in EMAIL_ALLOWED_TO")
@@ -66,7 +67,13 @@ async def send_email(to: str, subject: str, body: str, *, thread_id: str | None 
         if in_reply_to:
             msg["In-Reply-To"] = in_reply_to
             msg["References"] = in_reply_to
-        msg.set_content(body)
+        from app.integrations.reports import brand, email_html
+        b = brand()
+        msg.set_content(f"{body}\n\n--\n{b['company']} · {b['team']} · {b['address']}")
+        msg.add_alternative(email_html(body), subtype="html")
+        for name, data, mime in attachments or []:
+            main, _, sub = (mime or "application/octet-stream").partition("/")
+            msg.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=name)
         raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
         payload: dict = {"raw": raw}
         if thread_id:
@@ -142,10 +149,23 @@ async def list_replies(thread_ids: list[str], skip_ids: set[str] | None = None) 
 
 
 # ---------------------------------------------------------------- glue with the DB
+async def _attachments(conn, refs: list) -> list[tuple[str, bytes, str]]:
+    """Attachments are stored as references in the outbox and built at send time (never bytes in jsonb)."""
+    out = []
+    for ref in refs or []:
+        if ref.get("kind") == "leveling_pdf":
+            continue      # never email the bid comparison: it shows a vendor its competitors' prices (internal only)
+        elif ref.get("kind") == "document" and ref.get("document_id"):
+            d = await conn.fetchrow("SELECT filename, content FROM documents WHERE id=$1::uuid", ref["document_id"])
+            if d:
+                out.append((d["filename"], bytes(d["content"]), "application/pdf" if d["filename"].lower().endswith(".pdf") else "application/octet-stream"))
+    return out
+
+
 async def send_outbox_email(conn, payload: dict) -> dict:
     to = payload.get("to") or payload.get("email") or ""
     return await send_email(to, payload.get("subject") or "Question about your offer", payload.get("text", ""),
-                            thread_id=payload.get("thread_id"))
+                            thread_id=payload.get("thread_id"), attachments=await _attachments(conn, payload.get("attach") or []))
 
 
 async def poll_replies_once(conn) -> int:

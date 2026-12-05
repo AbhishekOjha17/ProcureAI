@@ -58,6 +58,17 @@ async def trigger(conn, agent: str, task: str, why: str) -> None:
 
 
 # ------------------------------------------------------------------ the tasks
+async def say(conn, agent: str, text: str, **kw) -> int:
+    """An agent posts to Telegram on its own (no-op if Telegram is not set up). Never raises."""
+    try:
+        from html import escape  # noqa: F401
+        from app.integrations import telegram
+        return await telegram.agent_say(conn, agent, text, **kw)
+    except Exception:  # noqa: BLE001
+        log.warning("agent_say failed for %s", agent)
+        return 0
+
+
 async def _job(conn, agent: str, template: str, args: dict, goal: str) -> uuid.UUID:
     return await runner.create_job(conn, template=template, args=args, principal=agent_principal(agent), goal=goal)
 
@@ -83,6 +94,10 @@ async def tracker_watch_orders(conn) -> tuple[str, list]:
         jobs.append(await _job(conn, "tracker", "single", {"skill": "tracker.followups", "input": {"po_id": str(p["id"]), "tone": "polite"}},
                                f"Chase {p['item']}"))
         drafted.append(p["item"])
+        from html import escape
+        late = (p["promised_date"] - p["need_by"]).days + float(st.get("belief_slip", 0))
+        await say(conn, "tracker", f"{escape(p['item'])} looks about {max(1, round(late))} days late. I drafted a chase email; the approval card follows.",
+                  roles=["Procurement manager"])
     s = f"Checked {len(pos)} order(s)"
     if drafted:
         s += f"; drafted follow-up for {', '.join(drafted)} (waiting for approval)"
@@ -104,6 +119,9 @@ async def auditor_bid_sweep(conn) -> tuple[str, list]:
         if r["last_bid"] and (r["last_check"] is None or r["last_bid"] > r["last_check"]):
             jobs.append(await _job(conn, "auditor", "check_bids", {"package_id": str(r["id"])}, f"Audit bids: {r['name']}"))
             done.append(f"audited {r['name']}")
+            from html import escape
+            n = await conn.fetchval("SELECT count(*) FROM bids WHERE package_id=$1", r["id"])
+            await say(conn, "auditor", f"New or changed bids in {escape(r['name'])}: auditing all {n} now. I'll report cover-bid signs and gaps.")
         newest = max([x for x in (r["last_bid"], r["last_spec"]) if x], default=None)
         if r["last_spec"] and newest and (r["last_compliance"] is None or newest > r["last_compliance"]):
             jobs.append(await _job(conn, "auditor", "single", {"skill": "auditor.compliance", "input": {"package_id": str(r["id"])}},
@@ -131,8 +149,9 @@ async def herald_push(conn) -> tuple[str, list]:
         found = await conn.fetchval("SELECT count(*) FROM findings WHERE job_id=$1 AND needs_human", j["id"])
         if j["goal"] != "Morning check of open orders" or found:
             icon = {"done": "✅", "failed": "⚠️", "waiting_human": "🟡"}[j["status"]]
+            owner = await conn.fetchval("SELECT split_part(skill_id,'.',1) FROM job_steps WHERE job_id=$1 ORDER BY step_key LIMIT 1", j["id"])
             sent += await telegram.notify(conn, f"{icon} <b>{j['goal']}</b>: {j['status'].replace('_', ' ')}"
-                                                + (f" · {found} finding(s) need you" if found else ""))
+                                                + (f" · {found} finding(s) need you" if found else ""), agent=owner or "herald")
         await conn.execute("UPDATE jobs SET notified_at=now() WHERE id=$1", j["id"])
     return (f"Sent {sent} message(s)" if sent else ""), []
 
@@ -156,6 +175,8 @@ async def scout_vendor_sweep(conn) -> tuple[str, list]:
     pkgs = await conn.fetch("SELECT id, name FROM packages WHERE stage IN ('rfq','bids_in')")
     jobs = [await _job(conn, "scout", "single", {"skill": "scout.vendor_discovery", "input": {"package_id": str(p["id"])}},
                        f"Find vendors: {p['name']}") for p in pkgs]
+    if pkgs:
+        await say(conn, "scout", f"Looking for new vendors for {len(pkgs)} open package(s).")
     return f"Searching vendors for {len(pkgs)} package(s)", jobs
 
 

@@ -1,0 +1,7 @@
+flowchart LR
+    TR["Transformer 1600 kVA 11kV/415V"] -->|"LT incomer"| ACB["Main LT panel (ACB 4000A)"]
+    ACB -->|"4000A"| BD["Busduct 2500A"]
+    ACB --- APFC["APFC panel 600 kVAr"]
+    BD --> SP1["Sub-panel 1"]
+    BD --> SP2["Sub-panel 2"]
+    BD --> SP3["Sub-panel 3"]

@@ -67,7 +67,10 @@ async def test_send_builds_correct_message(cfg, monkeypatch):
     msg = email.message_from_bytes(base64.urlsafe_b64decode(seen["body"]["raw"]))
     assert msg["To"] == "Vendor@Example.com" and msg["Subject"] == "Delivery date" and msg["From"] == SENDER
     assert msg["In-Reply-To"] == "<abc@x>"
-    assert msg.get_payload(decode=True).decode().strip() == "Please confirm."
+    parts = {p.get_content_type(): p for p in msg.walk()}
+    assert parts["text/plain"].get_payload(decode=True).decode().startswith("Please confirm.")
+    html = parts["text/html"].get_payload(decode=True).decode()
+    assert "IIIT Kota" in html and "Please confirm." in html          # banner + address on every email
 
 
 def thread_json(tid="t1"):
@@ -143,3 +146,20 @@ async def _fake(ids, tid):
     assert tid in ids
     return [{"message_id": "m2", "thread_id": tid, "from": "v@example.com", "subject": "Re: Delivery", "date": "",
              "text": "Yes, we can ship on 12 Dec."}]
+
+
+@pytest.mark.asyncio
+async def test_send_with_attachment(cfg, monkeypatch):
+    seen = {}
+
+    def handler(req: httpx.Request):
+        if req.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
+        seen["body"] = json.loads(req.content)
+        return httpx.Response(200, json={"id": "m9", "threadId": "t9"})
+    mock_http(monkeypatch, handler)
+    r = await gmail.send_email("vendor@example.com", "Spec", "See the spec.", attachments=[("spec.pdf", b"%PDF-1.4 x", "application/pdf")])
+    assert r["status"] == "sent"
+    msg = email.message_from_bytes(base64.urlsafe_b64decode(seen["body"]["raw"]))
+    att = [p for p in msg.walk() if p.get_filename()]
+    assert att and att[0].get_filename() == "spec.pdf" and att[0].get_payload(decode=True).startswith(b"%PDF")

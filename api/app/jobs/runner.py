@@ -31,6 +31,8 @@ def _tracker_watch(a: dict) -> list[dict]:
         steps.append({"key": "lt", "skill": "tracker.lead_time", "input": {}, "depends_on": []})
     dep = ["lt"] if steps else []
     steps.append({"key": "cp", "skill": "tracker.critical_items", "input": {}, "depends_on": dep})
+    if "records.link" in core.REGISTRY:   # re-link GRNs, invoices and emails to each order on every wake-up
+        steps.append({"key": "rl", "skill": "records.link", "input": {}, "depends_on": []})
     steps += [{"key": f"n{i + 1}", "skill": "tracker.next_action", "input": {"po_id": po}, "depends_on": dep}
               for i, po in enumerate(a["po_ids"])]
     return steps

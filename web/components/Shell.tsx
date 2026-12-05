@@ -3,12 +3,12 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { Bot, Boxes, ChartNoAxesCombined, LayoutGrid, Settings2, ShieldCheck, Sparkles, Truck, Waypoints } from "lucide-react";
+import { Bot, ChartColumnBig, Boxes, ChartNoAxesCombined, LayoutGrid, Settings2, ShieldCheck, Sparkles, Truck, Waypoints } from "lucide-react";
 import LogoutButton from "./LogoutButton";
 import SideAgents from "./SideAgents";
 
 const NAV: [string, string, any][] = [["/today", "Command center", LayoutGrid], ["/agents", "Agents", Bot], ["/package", "Packages", Boxes],
-  ["/orders", "Orders", Truck], ["/analysis", "Ask the data", Sparkles], ["/anatomy", "Anatomy", Waypoints], ["/ops", "Costs and ops", ChartNoAxesCombined],
+  ["/orders", "Orders", Truck], ["/insights", "Insights", ChartColumnBig], ["/analysis", "Ask the data", Sparkles], ["/anatomy", "Anatomy", Waypoints], ["/ops", "Costs and ops", ChartNoAxesCombined],
   ["/admin", "Access", ShieldCheck]];
 
 export default async function Shell({ children, active, dark }: { children: ReactNode; active?: string; dark?: boolean }) {

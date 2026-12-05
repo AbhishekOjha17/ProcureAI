@@ -2,6 +2,7 @@
 import Tip from "./Tip";
 import { useState } from "react";
 import { upload } from "@/lib/api";
+import DocUnderstand from "./DocUnderstand";
 
 const HOW: Record<string, string> = { format: "our standard format", table: "the table in the PDF", llm: "the LLM (lines checked against the PDF text)" };
 
@@ -26,7 +27,7 @@ export default function UploadBid({ packageId, projectId, onDone, onClose }: { p
   }
   return (<div className="card drop" style={{ marginBottom: 14 }}>
     <div className="row between"><h2>Add a document <Tip t="PDF only, up to 8 MB. Each upload goes to the ledger with its sha256 fingerprint." /></h2><button className="btn ghost small" onClick={onClose}>Close</button></div>
-    <div className="grid g2">
+    <div className="grid g3">
       <form onSubmit={(e) => send(e, "bid")}>
         <h3>A vendor's bid <Tip t="Any layout: our format, then tables, then the LLM. Only lines that really appear in the PDF are kept." /></h3>
         <input name="vendor_name" placeholder="Vendor name" required style={{ width: "100%", marginBottom: 6 }} />
@@ -39,6 +40,7 @@ export default function UploadBid({ packageId, projectId, onDone, onClose }: { p
         <input name="file" type="file" accept="application/pdf" required />
         <div style={{ marginTop: 8 }}><button className="btn small" disabled={busy}>{busy ? "Reading…" : "Upload spec"}</button></div>
       </form>
+      <DocUnderstand projectId={projectId} />
     </div>
     {msg && <p className="callout info">{msg}</p>}
     {err && <p className="err">{err}</p>}

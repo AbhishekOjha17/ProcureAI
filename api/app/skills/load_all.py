@@ -18,6 +18,8 @@ MODULES = [
     "app.skills.scout.discovery",       # vendor_discovery (web)
     "app.skills.conductor.analyze",     # agent-written script in the sandbox
     "app.skills.tracker.lead_time",     # P10/P50/P90 arrival ranges
+    "app.skills.auditor.link_records",  # records.link: one trail per item across systems
+    "app.skills.scout.understand_doc",  # docs.understand: Mermaid, JSON, data sheets, drawings, schedules
 ]
 
 for _m in MODULES:

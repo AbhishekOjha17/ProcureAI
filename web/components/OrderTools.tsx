@@ -1,4 +1,6 @@
 "use client";
+import Gate from "./Gate";
+import RecordTrail from "./RecordTrail";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, runSkill } from "@/lib/api";
@@ -95,19 +97,20 @@ export function OrderPanel({ po, onClose }: { po: any; onClose: () => void }) {
     <div className="grid g3">
       <div>
         <h3>Chase the vendor</h3>
-        <div className="row"><button className="btn small" disabled={!!busy} onClick={() => go("mail", async () => setMail(await runSkill("tracker.followups", { po_id: po.id, tone: "polite" })))}>Draft polite</button>
+        <div className="row"><Gate skill="tracker.followups"><button className="btn small" disabled={!!busy} onClick={() => go("mail", async () => setMail(await runSkill("tracker.followups", { po_id: po.id, tone: "polite" })))}>Draft polite</button></Gate>
           <button className="btn ghost small" disabled={!!busy} onClick={() => go("mail", async () => setMail(await runSkill("tracker.followups", { po_id: po.id, tone: "firm" })))}>Draft firm</button></div>
         {busy === "mail" && <p className="note">Drafting…</p>}
         {mail && (<div className="callout info" style={{ marginTop: 8 }}>
           <div className="note">To: {mail.env.result.to || "(no email on file)"} · {mail.env.result.will_send ? "will really be emailed" : "will be simulated"}</div>
           <b>{mail.env.result.subject}</b><p style={{ whiteSpace: "pre-wrap", margin: "6px 0" }}>{mail.env.result.text}</p>
           <p className="note">Nothing is sent yet. <Link href="/today">Approve it on Today</Link> and it goes out once.</p></div>)}
+        <RecordTrail poId={po.id} />
         {msgs.length > 0 && <><h3 style={{ marginTop: 12 }}>Messages</h3>{msgs.slice(0, 4).map((m) => (<div key={m.id} className="note" style={{ marginBottom: 6 }}>
           <b>{m.direction === "in" ? "Vendor" : "Us"}</b>{m.direction === "out" && <Delivery d={m.delivery} to={m.to_email} note={m.delivery_note} />} · {String(m.at).slice(0, 16).replace("T", " ")}<br />{String(m.body).slice(0, 160)}</div>))}</>}
       </div>
       <div>
         <h3>Find an alternative <Label kind="sourced" /></h3>
-        <button className="btn small" disabled={!!busy} onClick={() => go("alts", async () => setAlts((await runSkill("tracker.alternatives", { po_id: po.id })).env))}>{busy === "alts" ? "Searching…" : "Search the web"}</button>
+        <Gate skill="tracker.alternatives"><button className="btn small" disabled={!!busy} onClick={() => go("alts", async () => setAlts((await runSkill("tracker.alternatives", { po_id: po.id })).env))}>{busy === "alts" ? "Searching…" : "Search the web"}</button></Gate>
         {alts?.result?.configured === false && <p className="note">Needs TAVILY_API_KEY in api/.env.</p>}
         {alts?.result?.options?.map((o: any, i: number) => (<div key={i} className="note" style={{ marginTop: 8 }}><b>{o.maker} {o.model}</b><br />{o.key_specs}<br />
           <a href={o.source_url} target="_blank" rel="noreferrer">{host(o.source_url)}</a></div>))}

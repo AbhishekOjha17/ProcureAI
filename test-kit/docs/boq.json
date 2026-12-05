@@ -1,0 +1,56 @@
+{
+  "project": "Substation electrical package",
+  "currency": "INR",
+  "sections": [
+    {
+      "name": "Equipment",
+      "items": [
+        {
+          "item_no": "E-01",
+          "desc": "ACB 4000A 4P draw-out",
+          "quantity": 1,
+          "uom": "nos",
+          "rate_inr": 1850000,
+          "amount_inr": 1850000
+        },
+        {
+          "item_no": "E-02",
+          "desc": "Busduct 2500A copper",
+          "quantity": 120,
+          "uom": "m",
+          "rate_inr": 21400,
+          "amount_inr": 2568000
+        },
+        {
+          "item_no": "E-03",
+          "desc": "APFC panel 600 kVAr",
+          "quantity": 2,
+          "uom": "nos",
+          "rate_inr": 640000,
+          "amount_inr": 1380000
+        }
+      ]
+    },
+    {
+      "name": "Installation and testing",
+      "items": [
+        {
+          "item_no": "L-01",
+          "desc": "Busduct installation",
+          "quantity": 120,
+          "uom": "m",
+          "rate_inr": 1800,
+          "amount_inr": 216000
+        },
+        {
+          "item_no": "L-02",
+          "desc": "Testing and commissioning",
+          "quantity": 1,
+          "uom": "lot",
+          "rate_inr": 150000,
+          "amount_inr": 150000
+        }
+      ]
+    }
+  ]
+}

@@ -30,8 +30,12 @@ async def decide_approval(c, approval_id: uuid.UUID, p: core.Principal, decision
                 pkg = (a["step_input"] or {}).get("package_id")
                 vendor = await c.fetchrow("SELECT id, email FROM vendors WHERE name=$1", payload.get("to"))
                 out = {"to": payload.get("to"), "email": vendor["email"] if vendor else None, "text": payload.get("text"),
-                       "subject": "Question about your offer: LT switchgear package",
+                       "subject": payload.get("subject") or "Question about your offer: LT switchgear package",
                        "vendor_id": str(vendor["id"]) if vendor else None, "package_id": pkg, "about": payload.get("about")}
+                spec = await c.fetchval("""SELECT d.id FROM documents d JOIN packages p ON p.project_id=d.project_id
+                                           WHERE p.id=$1::uuid AND d.kind='spec' ORDER BY d.created_at DESC LIMIT 1""", pkg) if pkg else None
+                if spec:   # our own specification goes along, so the vendor answers against the right clause
+                    out["attach"] = [{"kind": "document", "document_id": str(spec)}]
                 await c.execute("INSERT INTO outbox (idempotency_key, kind, payload) VALUES ($1,'email',$2) ON CONFLICT (idempotency_key) DO NOTHING",
                                 f"approval:{approval_id}", out)
             elif a["action"] == "send_followup":

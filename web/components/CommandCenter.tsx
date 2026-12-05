@@ -1,4 +1,5 @@
 "use client";
+import Gate from "./Gate";
 // Command center: what the agents did on their own, what they need from you, and what it cost.
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -76,7 +77,7 @@ export default function CommandCenter({ name }: { name?: string }) {
           <div className="row between" style={{ marginBottom: 4 }}><span className="row" style={{ gap: 8 }}><Avatar agent={agentOf(a.agent) || "herald"} size={20} />
             <span className="t">{ACTION[a.action] || a.action}{a.to ? `: ${a.to}` : ""}</span></span><span className="m">{ago(a.created_at)}</span></div>
           {a.text && <div className="m" style={{ margin: "6px 0 10px", lineHeight: 1.45 }}>{a.text.length > 150 ? a.text.slice(0, 150) + "…" : a.text}</div>}
-          <div className="row"><button className="btn small light" disabled={busy === a.id} onClick={() => decide(a.id, "approve")}><Check size={13} />Approve</button>
+          <div className="row"><Gate skill={a.skill_id || ""} need={3}><button className="btn small light" disabled={busy === a.id} onClick={() => decide(a.id, "approve")}><Check size={13} />Approve</button></Gate>
             <button className="btn small" style={{ background: "transparent", borderColor: "#3a3d44" }} disabled={busy === a.id} onClick={() => decide(a.id, "reject")}><X size={13} />Reject</button></div>
         </div>))}</div>
       <div className="col"><h3>Done today <span>{d.board.done.length}</span></h3>

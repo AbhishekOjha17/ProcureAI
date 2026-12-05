@@ -733,3 +733,129 @@ async def skill_latest(skill_id: str, p: core.Principal = Depends(current_princi
         return {"output": None}
     return {"output": r["output"], "finished_at": r["finished_at"].isoformat() if r["finished_at"] else None,
             "job_id": str(r["job_id"]), "started_by": r["started_by"]}
+
+
+@router.get("/me/access")
+async def my_access(p: core.Principal = Depends(current_principal)):
+    """Level per skill for the signed-in person, so the app can grey out what they may not use (0 off, 1 view, 2 run, 3 approve)."""
+    async with pool().acquire() as c:
+        ids = [r["id"] for r in await c.fetch("SELECT id FROM skills ORDER BY id")]
+        return {"levels": {i: await core.access_level(c, p, i) for i in ids}, "role": p.name, "prices_hidden": await _prices_hidden(c, p)}
+
+
+# ------------------------------------------------------------------ insights dashboard (filtered in the browser)
+@router.get("/insights")
+async def insights(package_id: uuid.UUID | None = None, p: core.Principal = Depends(current_principal)):
+    """Rows for the interactive dashboard: every bid line, open orders with their arrival forecast, and what is waiting."""
+    async with pool().acquire() as c:
+        hide = await _prices_hidden(c, p)
+        pkg = await c.fetchrow("SELECT id, name FROM packages WHERE ($1::uuid IS NULL OR id=$1) ORDER BY name LIMIT 1", package_id)
+        lines = _j(await c.fetch(
+            """SELECT v.short, v.name vendor, bl.item_code code, bl.description, bl.kind, bl.qty, bl.unit_price, bl.qty*bl.unit_price amount, bl.status
+               FROM bid_lines bl JOIN bids b ON b.id=bl.bid_id JOIN vendors v ON v.id=b.vendor_id
+               WHERE b.package_id=$1 AND bl.status <> 'unmatched' ORDER BY v.short, bl.line_no""", pkg["id"])) if pkg else []
+        if hide:
+            for l in lines:
+                l["unit_price"] = l["amount"] = None
+        lead = await _latest_output(c, "tracker.lead_time")
+        cart = await _latest_output(c, "auditor.cartel_lens")
+        comp = await _latest_output(c, "auditor.compliance")
+        pending = _j(await c.fetch("""SELECT a.id, a.action, a.payload->>'to' "to", f.skill_id FROM approvals a LEFT JOIN findings f ON f.id=a.finding_id
+                                     WHERE a.status='pending' ORDER BY a.created_at DESC LIMIT 5"""))
+    return {"package": {"id": str(pkg["id"]), "name": pkg["name"]} if pkg else None, "prices_hidden": hide, "lines": lines,
+            "orders": lead.get("orders") or [], "flagged_pairs": cart.get("flagged") or [],
+            "spec_summary": comp.get("summary") or {}, "pending": pending}
+
+
+
+# ------------------------------------------------------------------ linking records across systems
+async def _org(c):
+    return await c.fetchval("SELECT org_id FROM vendors LIMIT 1")
+
+
+@router.get("/records/trail/{po_id}")
+async def records_trail(po_id: uuid.UUID, p: core.Principal = Depends(current_principal)):
+    from app.linking import engine as linking
+    async with pool().acquire() as c:
+        try:
+            return await linking.trail(c, po_id)
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+
+
+@router.get("/records/review")
+async def records_review(p: core.Principal = Depends(current_principal)):
+    from app.linking import engine as linking
+    async with pool().acquire() as c:
+        return await linking.review_queue(c, await _org(c))
+
+
+@router.post("/records/links/{link_id}/{decision}")
+async def records_decide(link_id: uuid.UUID, decision: str, p: core.Principal = Depends(current_principal)):
+    from app.linking import engine as linking
+    if decision not in ("confirm", "reject"):
+        raise HTTPException(400, "confirm or reject")
+    async with pool().acquire() as c:
+        await _need_level(c, p, "records.link")
+        row = await linking.set_status(c, await _org(c), link_id, "confirmed" if decision == "confirm" else "rejected")
+        if row is None:
+            raise HTTPException(404, "link not found")
+        await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type=f"record_link_{decision}ed",
+                            subject=str(link_id), payload={"po_id": str(row["id_a"]), "kind": row["kind_b"]})
+        return {"ok": True, "status": row["status"]}
+
+
+# ------------------------------------------------------------------ understand any document (diagram, JSON, data sheet, drawing, schedule)
+DOC_EXT = (".mmd", ".mermaid", ".json", ".pdf", ".png", ".jpg", ".jpeg", ".csv", ".xlsx")
+
+
+@router.post("/documents/understand", status_code=201)
+async def understand_document(file: UploadFile = File(...), project_id: uuid.UUID | None = Form(None),
+                              p: core.Principal = Depends(current_principal)):
+    from app.docs.understand import understand
+    from app.skills.scout.understand_doc import store_understanding
+    limit = settings().max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, f"file is larger than {settings().max_upload_mb} MB")
+    if not (file.filename or "").lower().endswith(DOC_EXT):
+        raise HTTPException(415, "send a .mmd, .json, .pdf, .png, .jpg, .csv or .xlsx file")
+    async with pool().acquire() as c:
+        await _need_level(c, p, "docs.understand")
+        try:
+            await budget.ensure_room(c, len(data))
+        except budget.StorageFull as e:
+            raise HTTPException(507, str(e))
+        pid = project_id or await c.fetchval("SELECT id FROM projects ORDER BY name LIMIT 1")
+        res = await understand(c, data, file.filename, sandbox=True)
+        doc_id = await c.fetchval("INSERT INTO documents (project_id, kind, filename, sha256, content) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+                                  pid, res["kind"], file.filename, hashlib.sha256(data).hexdigest(), data)
+        aid = await store_understanding(c, res, f"understanding:{file.filename}")
+        await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="document_understood", subject=str(doc_id),
+                            payload={"kind": res["kind"], "sha256": hashlib.sha256(data).hexdigest()})
+    return {"document_id": str(doc_id), "artifact_id": aid, "project_id": str(pid), **res}
+
+
+@router.post("/projects/{project_id}/schedule/import/{document_id}")
+async def import_schedule(project_id: uuid.UUID, document_id: uuid.UUID, p: core.Principal = Depends(current_principal)):
+    """Replace the project schedule with one read from a Mermaid gantt / CSV / XLSX. Keeps each activity's order link by code."""
+    from app.docs.understand import understand
+    async with pool().acquire() as c:
+        await _need_level(c, p, "docs.understand", 3)
+        d = await c.fetchrow("SELECT filename, content FROM documents WHERE id=$1 AND project_id=$2", document_id, project_id)
+        if d is None:
+            raise HTTPException(404, "document not found in this project")
+        res = await understand(c, bytes(d["content"]), d["filename"], sandbox=False)
+        rows = (res.get("structure") or {}).get("schedule_rows") or []
+        cp = (res.get("structure") or {}).get("critical_path") or {}
+        if not rows or not cp.get("ok"):
+            raise HTTPException(422, "no valid schedule found in this document")
+        async with c.transaction():
+            keep = {r["code"]: r["po_id"] for r in await c.fetch("SELECT code, po_id FROM schedule_activities WHERE project_id=$1", project_id)}
+            await c.execute("DELETE FROM schedule_activities WHERE project_id=$1", project_id)
+            for r in rows:
+                await c.execute("INSERT INTO schedule_activities (project_id, code, name, duration_days, depends_on, po_id) VALUES ($1,$2,$3,$4,$5,$6)",
+                                project_id, r["code"], r["name"], r["duration_days"], r["depends_on"], keep.get(r["code"]))
+            await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="schedule_imported", subject=str(project_id),
+                                payload={"activities": len(rows), "project_days": cp.get("end"), "document_id": str(document_id)})
+    return {"activities": len(rows), "project_days": cp.get("end"), "critical_path": cp.get("critical_path")}
