@@ -95,7 +95,7 @@ export default function Anatomy({ jobId }: { jobId: string }) {
           <div key={s.span_id} style={{ padding: "8px 0", borderBottom: "1px solid #222228", cursor: "pointer" }} onClick={() => setSel(s)}>
             <span style={{ color: LANE_COLOR[s.lane] }}>{LANE_NAME[s.lane]}</span> · <span className="mono">{s.name}</span><br />
             <span className="note">{summary(s.decision)}</span></div>))}
-        {sel && <button className="btn ghost small" style={{ color: "#ddd", marginTop: 10 }} onClick={() => setSel(null)}>Back to all decisions</button>}
+        {sel && <button className="btn ghost small" style={{ color: "#000000", marginTop: 10 }} onClick={() => setSel(null)}>Back to all decisions</button>}
       </div>
       <div className="card">
         <h2>Steps</h2>
