@@ -40,20 +40,20 @@ export default function PackageWorkspace({ id }: { id: string }) {
   const r = latest.results;
   return (<>
     <div className="row between">
-      <div><h1>{pkg.name}</h1><p className="sub">{pkg.bids.length} bids · need by {pkg.need_by} · estimate {inr(pkg.estimate_inr)}</p></div>
+      <div style={{ marginBottom: 20 }}><h1>{pkg.name}</h1><p className="sub" style={{ margin: 0 }}>{pkg.bids.length} bids, need by {pkg.need_by}, estimate {inr(pkg.estimate_inr)}</p></div>
       <div className="row">
         <Gate skill="auditor.bid_leveling"><button className="btn ghost" onClick={() => setShowUpload(!showUpload)}>Upload PDF</button></Gate>
-        {jobId && <Link className="btn ghost" href={`/anatomy/${jobId}`}>See how agents decided →</Link>}
+        {jobId && <Link className="btn ghost" href={`/anatomy/${jobId}`}>How agents decided</Link>}
         <Gate skill="auditor.bid_leveling"><button className="btn" onClick={runChecks} disabled={!!busy}>{busy ? "Running…" : "Run checks"}</button></Gate>
       </div>
     </div>
     {showUpload && <UploadBid packageId={id} projectId={pkg.project_id} onDone={load} onClose={() => setShowUpload(false)} />}
-    {liveJob && <div style={{ marginBottom: 14 }}><TaskTree jobId={liveJob} title="Auditor is checking the bids" onDone={() => setTimeout(() => setLiveJob(""), 4000)} /></div>}
+    {liveJob && <div className="mb"><TaskTree jobId={liveJob} title="Auditor is checking the bids" onDone={() => setTimeout(() => setLiveJob(""), 4000)} /></div>}
     {err && <p className="err">{err}</p>}
-    <div className="grid g4" style={{ marginBottom: 6, gridTemplateColumns: `repeat(${Math.min(Math.max(pkg.bids.length, 4), 6)}, 1fr)` }}>
+    <div className="grid g4" style={{ marginBottom: 8, gridTemplateColumns: `repeat(${Math.min(Math.max(pkg.bids.length, 4), 6)}, 1fr)` }}>
       {pkg.bids.map((b: any) => (<div key={b.id} className="card"><div className="row between"><b>Bid {b.short}</b>
         <a className="note" href={`/api/proxy/documents/${b.document_id}/pdf`} target="_blank">PDF</a></div>
-        <div className="note">{b.vendor}{b.pdf_meta?.read_by && <> · uploaded</>}</div><div style={{ fontSize: 20, fontWeight: 700 }}>{b.total == null ? <span className="note">{b.hidden_reason}</span> : inr(b.total)}</div></div>))}
+        <div className="note">{b.vendor}{b.pdf_meta?.read_by && <>, uploaded</>}</div><div style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", marginTop: 8 }}>{b.total == null ? <span className="note">{b.hidden_reason}</span> : inr(b.total)}</div></div>))}
     </div>
     <div className="tabs">
       <button className={tab === "cartel" ? "on" : ""} onClick={() => setTab("cartel")}>Cartel Lens</button>

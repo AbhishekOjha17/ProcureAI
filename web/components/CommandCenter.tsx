@@ -24,29 +24,32 @@ export default function CommandCenter({ name }: { name?: string }) {
   }
   if (!d) return <p className="note">{err || "Loading…"}</p>;
   const k = d.kpis, c = d.cost;
+  const pkgHref = d.funnel.package_id ? `/package/${d.funnel.package_id}` : "/package";
   const hour = new Date().getHours();
   return (<>
-    <div className="row between" style={{ marginBottom: 16 }}>
+    <div className="row between" style={{ marginBottom: 24 }}>
       <div><h1>{hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"}{name ? `, ${name.split(" ")[0]}` : ""}</h1>
-        <div className="sub" style={{ margin: 0 }}>Agents woke up {k.wakeups_24h} times today · {k.agent_started_pct ?? 0}% of work started without a click</div></div>
+        <div className="sub" style={{ margin: 0 }}>Agents woke up {k.wakeups_24h} times today and started {k.agent_started_pct ?? 0}% of the work on their own.</div></div>
       {err && <span className="err">{err}</span>}
     </div>
 
-    <div className="grid g6" style={{ marginBottom: 14 }}>
+    <div className="grid g6 mb">
       <Kpi l="Waiting on you" n={k.waiting_on_you} tip="Actions agents prepared that need a person: nothing leaves without approval" hot={k.waiting_on_you > 0} />
       <Kpi l="Orders at risk" n={k.orders_at_risk} tip="Promised after the need-by date, or more than 50% likely to arrive late (lead-time forecast)" />
       <Kpi l="Hidden cost found" n={k.hidden_cost_inr ? `${inr(k.hidden_cost_inr[0])}–${inr(k.hidden_cost_inr[1]).replace("₹", "")}` : "hidden"}
         tip="Items a bid left out, priced from the other bids. The cheapest-looking bid isn't the cheapest" />
-      <Kpi l="Cover bids" n={k.cover_bid_pairs} tip="Bid pairs Cartel Lens flags: shared misspellings, same author, prices moving together" />
-      <Kpi l="Spec gaps" n={k.clause_gaps} tip="Spec clauses a bid fails, excludes, or never mentions" />
+      <Kpi l="Cover bids" n={k.cover_bid_pairs} tip="Bid pairs Cartel Lens flags: shared misspellings, same author, prices moving together" alert={k.cover_bid_pairs > 0}
+        d={k.cover_bid_pairs > 0 ? "Open the pair check" : undefined} href={pkgHref} />
+      <Kpi l="Spec gaps" n={k.clause_gaps} tip="Spec clauses a bid fails, excludes, or never mentions" alert={k.clause_gaps > 0}
+        d={k.clause_gaps > 0 ? "See them by bidder" : undefined} href="/insights" />
       <Kpi l="Agent-started" n={k.agent_started_pct == null ? "—" : `${k.agent_started_pct}%`} d={`${k.jobs_7d} jobs in 7 days`}
         tip="Share of jobs that agents started on their own (schedule or event), not from a click" />
     </div>
 
-    <div className="grid g-21" style={{ marginBottom: 14 }}>
+    <div className="grid g-21 mb">
       <div className="card">
         <div className="row between"><h2 style={{ margin: 0 }}>{d.funnel.package || "Bids"}</h2>
-          {d.funnel.package_id && <Link className="note" href={`/package/${d.funnel.package_id}`}>Open →</Link>}</div>
+          {d.funnel.package_id && <Link className="btn ghost small" href={`/package/${d.funnel.package_id}`}>Open package</Link>}</div>
         <Funnel stages={d.funnel.stages} />
       </div>
       <div className="card dark">
@@ -64,7 +67,7 @@ export default function CommandCenter({ name }: { name?: string }) {
       </div>
     </div>
 
-    <div className="grid g3" style={{ marginBottom: 14, alignItems: "start" }}>
+    <div className="grid g3 mb" style={{ alignItems: "start" }}>
       <div className="col"><h3>Agents working <span>{d.board.working.length}</span></h3>
         {d.board.working.length === 0 && <div className="tile"><span className="m">All quiet. Next wake-ups on the Agents page.</span></div>}
         {d.board.working.map((j: any) => (<Link key={j.id} href={`/anatomy/${j.id}`} className="tile">
@@ -104,9 +107,12 @@ export default function CommandCenter({ name }: { name?: string }) {
 
 const by = (s?: string) => (s || "").startsWith("agent:") ? `started by ${s!.slice(6)}` : s === "system" ? "started by an event" : "started by a person";
 
-function Kpi({ l, n, d, tip, hot }: { l: string; n: any; d?: string; tip: string; hot?: boolean }) {
-  return (<div className={`card kpi ${hot ? "dark" : ""}`}><div className="l" style={hot ? { color: "#9ba1aa" } : undefined}>{l}<Tip t={tip} /></div>
-    <div className="n">{n}</div>{d && <div className="d">{d}</div>}</div>);
+function Kpi({ l, n, d, tip, hot, alert, href }: { l: string; n: any; d?: string; tip: string; hot?: boolean; alert?: boolean; href?: string }) {
+  const body = (<><div className="l" style={hot ? { color: "#9ba1aa" } : alert ? { color: "var(--bad)", fontWeight: 500 } : undefined}>{l}<Tip t={tip} /></div>
+    <div className="n" style={alert ? { color: "var(--bad)", fontSize: 34 } : typeof n === "string" && n.length > 8 ? { fontSize: 21, whiteSpace: "nowrap" } : undefined}>{n}</div>{d && <div className="d" style={alert ? { color: "var(--ink)", fontWeight: 500 } : undefined}>{d}</div>}</>);
+  const cls = `card kpi ${hot ? "dark" : ""}`;
+  const style = alert ? { boxShadow: "inset 0 0 0 1.5px var(--bad), var(--shadow)" } : undefined;
+  return alert && href ? <Link href={href} className={cls} style={style}>{body}</Link> : <div className={cls} style={style}>{body}</div>;
 }
 function Mini({ l, n, s }: { l: string; n: any; s?: string }) {
   return (<div><div style={{ color: "#9ba1aa" }}>{l}</div><div style={{ fontSize: 17, fontWeight: 600 }}>{n}</div><div style={{ color: "#6f747d", fontSize: 11 }}>{s}</div></div>);
