@@ -92,12 +92,20 @@ def _prompt(inp: AnalyzeIn, rows: list[dict], prev: tuple[str, str] | None) -> l
            f"Rules: read /home/user/input/data.json (a list of dicts, {len(rows)} rows). pandas and matplotlib are available. "
            "No network, no installs. Write /home/user/output/result.json with keys \"answer\" (short string) and "
            "\"table\" (list of dicts, at most 50 rows). Optionally save a chart to /home/user/output/chart.png. "
-           "Print nothing secret. Reply with the script only, no explanation.\n\n" + RULES + "\n\n"
+           "Print nothing secret. In the answer, write money the Indian way with the rupee sign and lakh or crore "
+           "(for example \"₹1.81 Cr\" or \"₹36.4 L\"), never raw numbers like 14458930.0. "
+           "Reply with the script only, no explanation.\n\n" + RULES + "\n\n"
            f"Columns: {cols}\nSample rows: {json.dumps(rows[:3], default=str)}")
     if prev:
-        msg += f"\n\nYour previous script failed.\nScript:\n{prev[0][:6000]}\nError:\n{prev[1][-2000:]}\nFix it."
+        msg += f"\n\nYour previous script needs a fix.\nScript:\n{prev[0][:6000]}\nProblem:\n{prev[1][-2000:]}\nFix it."
     return [{"role": "system", "content": "You write short, correct Python data-analysis scripts."},
             {"role": "user", "content": msg}]
+
+
+def _kit_ok(script: str) -> bool:
+    """A chart, if any, must come from the house chart kit (money formatting, orientation, colours)."""
+    draws = "plt." in script or "matplotlib" in script
+    return "cc_chart" in script or not draws
 
 
 def _good(run: dict) -> bool:
@@ -116,7 +124,7 @@ async def analyze(ctx: SkillContext, inp: AnalyzeIn) -> Envelope:
     columns = list(rows[0].keys()) if rows else []
     files = {"data.json": json.dumps(rows).encode(), "cc_chart.py": CHARTKIT_SRC.encode()}
     src = [Source(kind="row", ref=f"dataset:{inp.dataset}")]
-    attempts, script, run, prev = 0, "", None, None
+    attempts, script, run, prev, best = 0, "", None, None, None
     async with ctx.tracer.span("conductor", "analysis_script") as sp:
         for attempt in range(2):
             attempts += 1
@@ -129,9 +137,18 @@ async def analyze(ctx: SkillContext, inp: AnalyzeIn) -> Envelope:
                 script = fallback_script(inp.dataset, columns)
             run = await sandbox.run_python(script, files=files, timeout_s=60, conn=ctx.conn, job_id=ctx.job_id,
                                            step_id=ctx.step_id, skill_id="conductor.analyze")
-            if run["backend"] == "unavailable" or _good(run):
+            if run["backend"] == "unavailable":
                 break
+            if _good(run):
+                best = (script, run)
+                if _kit_ok(script):
+                    break
+                prev = (script, "The chart was drawn with matplotlib directly. Draw it with cc_chart exactly as the rules say; "
+                                "keep the same answer and table.")
+                continue
             prev = (script, run["stderr"])
+        if best and not _good(run):          # a second try that broke never replaces a first one that worked
+            script, run = best
         sp["decision"] = {"dataset": inp.dataset, "rows": len(rows), "attempts": attempts, "exit_code": run["exit_code"]}
     decision = {"dataset": inp.dataset, "rows": len(rows), "attempts": attempts, "exit_code": run["exit_code"]}
 

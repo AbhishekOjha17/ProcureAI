@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { act } from "@/lib/actions";
@@ -56,7 +57,11 @@ export default function Anatomy({ jobId }: { jobId: string }) {
   const busy: Record<string, number> = {};
   for (const sp of spans) busy[sp.lane] = (busy[sp.lane] || 0) + Math.max(0, +new Date(sp.ended_at || sp.started_at) - +new Date(sp.started_at));
   const busyTot = Object.values(busy).reduce((a, b) => a + b, 0) || 1;
+  const total = Math.max((t1 - t0) / 1000, 0.001);
+  const stepS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((v) => total / v <= 6) || 600;
+  const ticks = Array.from({ length: Math.floor(total / stepS) + 1 }, (_, i) => i * stepS).filter((t) => t <= total);
   return (<>
+    <Link href="/anatomy" className="note" style={{ display: "inline-block", marginBottom: 10 }}>All runs</Link>
     <div className="row between" style={{ marginBottom: 24 }}><div><h1>{job?.goal || "Run"}</h1>
       <div className="sub" style={{ margin: 0 }}>Started by {starter}{job?.created_at ? `, ${new Date(job.created_at).toLocaleString()}` : ""}</div></div>
       <span className="row" style={{ gap: 8, fontSize: 13, fontWeight: 500, color: live ? "var(--good)" : "var(--muted)" }}><span style={{ width: 8, height: 8, borderRadius: 9, background: live ? "var(--good)" : "#c2c7cf" }} />{live ? "Live" : "Not live"}</span></div>
@@ -75,44 +80,56 @@ export default function Anatomy({ jobId }: { jobId: string }) {
         {order.map((l) => <div key={l} title={`${LANE_NAME[l] || l}: ${Math.round((100 * (busy[l] || 0)) / busyTot)}%`} style={{ width: `${(100 * (busy[l] || 0)) / busyTot}%`, background: LANE_COLOR[l] }} />)}</div>
     </div>
     <div className="card dark mb">
-      <h2>Swimlanes <Tip t="Each bar is one piece of work. Click it to see the decision. White outline = a decision was recorded." /></h2>
-      {LANES.filter((l) => spans.some((s) => s.lane === l) || l === "human").map((lane) => (
-        <div key={lane} style={{ display: "grid", gridTemplateColumns: "140px 1fr", alignItems: "center", minHeight: 40, borderBottom: "1px solid var(--dark-line)" }}>
-          <div style={{ color: LANE_COLOR[lane], fontWeight: 600 }}>{LANE_NAME[lane]}</div>
-          <div style={{ position: "relative", height: 30 }}>
-            {spans.filter((s) => s.lane === lane).map((s) => {
-              const left = X(s.started_at); const w = Math.max(X(s.ended_at || s.started_at) - left, 0.6);
-              return <div key={s.span_id} onClick={() => setSel(s)} title={s.name}
-                style={{ position: "absolute", left: `${left}%`, width: `${w}%`, top: 6, height: 18, borderRadius: 4, cursor: "pointer",
-                  background: LANE_COLOR[lane], opacity: sel?.span_id === s.span_id ? 1 : 0.75, outline: s.decision ? "2px solid #fff" : "none" }} />;
+      <div className="row between" style={{ marginBottom: 6 }}><h2 style={{ margin: 0 }}>Swimlanes <Tip t="Each bar is one piece of work. Hover for its name and time, click to see the decision. A white outline means a decision was recorded." /></h2>
+        <span className="note">{spans.length} pieces of work</span></div>
+      <div style={{ display: "grid", gridTemplateColumns: "150px 1fr", marginBottom: 4 }}><span />
+        <div style={{ position: "relative", height: 20 }}>{ticks.map((t) => (<span key={t} className="mono" style={{ position: "absolute", left: `${(100 * t) / total}%`, transform: t === 0 ? "none" : "translateX(-50%)", fontSize: 11, color: "var(--dark-muted)" }}>{fmtS(t)}</span>))}</div></div>
+      {LANES.filter((l) => spans.some((s) => s.lane === l) || l === "human").map((lane) => { const mine = spans.filter((s) => s.lane === lane);
+        return (<div key={lane} style={{ display: "grid", gridTemplateColumns: "150px 1fr", alignItems: "center", minHeight: 44, borderTop: "1px solid var(--dark-line)" }}>
+          <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}><span style={{ width: 9, height: 9, borderRadius: 3, background: LANE_COLOR[lane], flex: "none" }} /><span style={{ fontWeight: 600 }}>{LANE_NAME[lane]}</span>
+            {mine.length > 0 && <span className="mono" style={{ color: "var(--dark-muted)", fontSize: 11.5 }}>{mine.length}</span>}</div>
+          <div style={{ position: "relative", height: 34, backgroundImage: `repeating-linear-gradient(to right, var(--dark-line) 0 1px, transparent 1px ${(100 * stepS) / total}%)` }}>
+            {mine.map((sp) => {
+              const left = X(sp.started_at); const w = Math.max(X(sp.ended_at || sp.started_at) - left, 0.6);
+              const dur = (+new Date(sp.ended_at || sp.started_at) - +new Date(sp.started_at)) / 1000;
+              return <button key={sp.span_id} type="button" onClick={() => setSel(sp)} title={`${sp.name}\n${fmtS((+new Date(sp.started_at) - t0) / 1000)} to ${fmtS((+new Date(sp.ended_at || sp.started_at) - t0) / 1000)} (${dur.toFixed(2)} s)`}
+                style={{ position: "absolute", left: `${left}%`, width: `${w}%`, top: 7, height: 20, borderRadius: 5, cursor: "pointer", border: 0, padding: "0 6px", overflow: "hidden",
+                  background: LANE_COLOR[lane], opacity: sel && sel.span_id !== sp.span_id ? 0.45 : 0.95, outline: sp.decision ? "2px solid #fff" : "none", outlineOffset: -1,
+                  color: "#111216", fontSize: 11, fontWeight: 600, textAlign: "left", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{w > 9 ? sp.name.split(".").pop() : ""}</button>;
             })}
-            {lane === "human" && steps.some((s: any) => s.output?.needs_human) && (
-              <div style={{ position: "absolute", right: 0, top: 6, fontSize: 12.5, color: LANE_COLOR.human }}>
-                Waiting for a person: {steps.filter((s: any) => s.output?.needs_human).map((s: any) => s.skill_id.split(".")[1]).join(", ")}</div>)}
-          </div></div>))}
+            {lane === "human" && steps.some((x: any) => x.output?.needs_human) && (
+              <div style={{ position: "absolute", right: 0, top: 9, fontSize: 12.5, color: LANE_COLOR.human }}>
+                Waiting for a person: {steps.filter((x: any) => x.output?.needs_human).map((x: any) => x.skill_id.split(".")[1]).join(", ")}</div>)}
+          </div></div>); })}
     </div>
     <div className="grid g2">
       <div className="card">
-        <h2>{sel ? sel.name : "Who decided what"}</h2>
-        {sel ? <Decision span={sel} /> : decisions.map((s) => (
-          <div key={s.span_id} style={{ padding: "12px 0", borderBottom: "1px solid var(--line)", cursor: "pointer" }} onClick={() => setSel(s)}>
-            <span style={{ color: LANE_COLOR[s.lane], fontWeight: 600 }}>{LANE_NAME[s.lane]}</span> <span className="mono" style={{ marginLeft: 6 }}>{s.name}</span><br />
-            <span className="note">{summary(s.decision)}</span></div>))}
-        {sel && <button className="btn ghost small" style={{ marginTop: 14 }} onClick={() => setSel(null)}>Back to all decisions</button>}
+        <div className="row between" style={{ marginBottom: 6 }}><h2 style={{ margin: 0 }}>{sel ? sel.name : "Who decided what"}</h2>
+          {sel && <button className="btn ghost small" onClick={() => setSel(null)}>All decisions</button>}</div>
+        {sel ? <Decision span={sel} /> : decisions.length === 0 ? <p className="note">No decisions recorded in this run.</p> : (
+          <ol className="timeline" style={{ marginTop: 10 }}>{decisions.map((sp) => (<li key={sp.span_id} onClick={() => setSel(sp)} style={{ cursor: "pointer", gridTemplateColumns: "56px 22px minmax(0, 1fr)" }}>
+            <time style={{ fontSize: 12.5, color: "var(--muted)" }}>+{fmtS((+new Date(sp.started_at) - t0) / 1000)}</time><span className="spine" aria-hidden="true" />
+            <span><span style={{ color: LANE_COLOR[sp.lane], fontWeight: 600 }}>{LANE_NAME[sp.lane]}</span> <span className="mono" style={{ marginLeft: 6, color: "var(--muted)" }}>{sp.name}</span>
+              <span className="why" style={{ color: "var(--ink)", fontSize: 13.5 }}>{summary(sp.decision)}</span></span></li>))}</ol>)}
       </div>
       <div className="card">
         <h2>Steps</h2>
-        <table><thead><tr><th>Step</th><th>Skill</th><th>Status</th><th className="num">Confidence</th></tr></thead>
-          <tbody>{steps.map((s: any) => (<tr key={s.id}><td className="mono">{s.step_key}</td><td>{s.skill_id}</td>
-            <td>{s.output?.needs_human ? <span className="pill human">Needs a person</span> : s.status}</td>
-            <td className="num">{s.output ? Number(s.output.confidence).toFixed(2) : "—"}</td></tr>))}</tbody></table>
-        <h2 style={{ marginTop: 18 }}>LLM calls</h2>
-        {data.llm_calls.length === 0 && <p className="note">None: trained models and plain maths only.</p>}
-        <table><tbody>{data.llm_calls.map((c: any, i: number) => (<tr key={i}><td className="mono">{c.task}</td><td>{c.provider}{c.cache_hit ? " (cache)" : ""}</td>
-          <td className="num">{(c.tokens_in + c.tokens_out).toLocaleString()} tok</td><td className="num">{c.latency_ms} ms</td></tr>))}</tbody></table>
+        <table><thead><tr><th>Step</th><th>Skill</th><th>Status</th><th>Confidence</th></tr></thead>
+          <tbody>{steps.map((x: any) => { const conf = x.output ? Number(x.output.confidence) : null;
+            return (<tr key={x.id}><td className="mono">{x.step_key}</td><td>{x.skill_id}</td>
+            <td>{x.output?.needs_human ? <span className="pill human">Needs a person</span> : <span style={{ color: x.status === "done" ? "var(--good)" : x.status === "failed" ? "var(--bad)" : undefined, fontWeight: 500 }}>{x.status}</span>}</td>
+            <td style={{ minWidth: 120 }}>{conf == null ? "—" : <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}><div className="bar" style={{ flex: 1 }}><i style={{ width: `${conf * 100}%`, background: conf >= 0.8 ? "var(--good)" : conf >= 0.6 ? "var(--warn)" : "var(--bad)" }} /></div><span className="mono">{conf.toFixed(2)}</span></div>}</td></tr>); })}</tbody></table>
+        <h2 style={{ marginTop: 26 }}>LLM calls</h2>
+        {data.llm_calls.length === 0 ? <p className="note">None: trained models and plain maths only.</p> : (
+          <table><thead><tr><th>Task</th><th>Model</th><th className="num">Tokens</th><th className="num">Time</th></tr></thead>
+            <tbody>{data.llm_calls.map((c: any, i: number) => (<tr key={i}><td className="mono">{c.task}</td>
+              <td>{c.provider}{c.model ? <div className="note mono">{c.model}</div> : null}{c.cache_hit && <div style={{ color: "var(--good)", fontSize: 12.5 }}>from cache</div>}</td>
+              <td className="num">{(c.tokens_in + c.tokens_out).toLocaleString()}</td><td className="num">{c.latency_ms} ms</td></tr>))}</tbody></table>)}
       </div>
     </div></>);
 }
+
+const fmtS = (x: number) => x >= 60 ? `${Math.floor(x / 60)}m ${Math.round(x % 60)}s` : x >= 10 ? `${Math.round(x)}s` : `${x.toFixed(1)}s`;
 
 function summary(d: any): string {
   if (!d) return "";

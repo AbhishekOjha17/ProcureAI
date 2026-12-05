@@ -30,6 +30,16 @@ MCP_APPS = mcp_servers.asgi_apps(MCP)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await open_pool()
+    # Apply schema.sql on every start (it only creates what is missing), so a forgotten "python -m app.db.migrate"
+    # can't leave new pages failing on a missing table.
+    if settings().auto_migrate:
+        from pathlib import Path
+        try:
+            async with pool().acquire() as c:
+                await c.execute((Path(__file__).parent / "db" / "schema.sql").read_text(encoding="utf-8"))
+            logging.getLogger("countercheck").info("schema checked: missing tables created")
+        except Exception:  # noqa: BLE001
+            logging.getLogger("countercheck").exception("schema check failed; run python -m app.db.migrate")
     from app.api.routes import _integrations
     on = _integrations()
     logging.getLogger("countercheck").info(
@@ -60,8 +70,34 @@ app = FastAPI(title="Countercheck API", version="0.1.0", lifespan=lifespan,
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings().cors_origins.split(",")],
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(router)
+
+
+# A dropped or busy database connection (Neon sleeps idle computes) is a retry, not a crash: say so instead of a bare 500.
+import asyncpg as _asyncpg  # noqa: E402
+from fastapi import Request as _Request  # noqa: E402
+from fastapi.responses import JSONResponse as _JSONResponse  # noqa: E402
+
+
+async def _db_unavailable(_: _Request, exc: Exception):
+    return _JSONResponse(status_code=503, content={"detail": "The database connection dropped. Try again in a moment."})
+
+for _exc in (_asyncpg.exceptions.ConnectionDoesNotExistError, _asyncpg.exceptions.InterfaceError,
+             _asyncpg.exceptions.TooManyConnectionsError, _asyncpg.exceptions.CannotConnectNowError, ConnectionResetError):
+    app.add_exception_handler(_exc, _db_unavailable)
+def _key_from_query(sub):
+    """Clients that can't send headers (ChatGPT custom apps) may put the key in the URL: ...?key=cc_live_..."""
+    async def wrapped(scope, receive, send):
+        if scope["type"] == "http" and not any(k == b"x-api-key" for k, _ in scope.get("headers", [])):
+            from urllib.parse import parse_qs
+            key = parse_qs(scope.get("query_string", b"").decode()).get("key")
+            if key:
+                scope = {**scope, "headers": [*scope.get("headers", []), (b"x-api-key", key[0].encode())]}
+        await sub(scope, receive, send)
+    return wrapped
+
+
 for name, sub in MCP_APPS.items():
-    app.mount(f"/mcp/{name}", sub)
+    app.mount(f"/mcp/{name}", _key_from_query(sub))
 
 
 @app.get("/")

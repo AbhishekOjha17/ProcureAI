@@ -263,22 +263,28 @@ def _best_block(text: str, rec: dict, d: dict, kind: str) -> dict | None:
 
 
 # ---------------------------------------------------------------- trail
-async def _record(conn, kind: str, rid) -> dict:
+def _num(x):
+    return float(x) if x is not None else None
+
+
+async def _record(conn, kind: str, rid) -> dict | None:
+    """The linked record, or None when it no longer exists (record_links has no foreign key: links are polymorphic)."""
     if kind == "bid_line":
         r = await conn.fetchrow("""SELECT bl.id, bl.item_code, bl.description, bl.qty, bl.unit, bl.unit_price, v.name vendor
                                    FROM bid_lines bl JOIN bids b ON b.id=bl.bid_id JOIN vendors v ON v.id=b.vendor_id WHERE bl.id=$1""", rid)
-        return {"ref": f"bid_lines:{rid}", "title": f"{r['item_code']} {r['description']}", "qty": float(r["qty"]), "unit": r["unit"],
-                "unit_price": float(r["unit_price"]) if r["unit_price"] is not None else None, "supplier": r["vendor"]}
+        return r and {"ref": f"bid_lines:{rid}", "title": f"{r['item_code']} {r['description']}", "qty": _num(r["qty"]) or 0, "unit": r["unit"],
+                      "unit_price": _num(r["unit_price"]), "supplier": r["vendor"]}
     if kind == "goods_receipt":
         r = await conn.fetchrow("SELECT * FROM goods_receipts WHERE id=$1", rid)
-        return {"ref": f"goods_receipts:{rid}", "title": f"{r['grn_no']}: {r['description']}", "qty": float(r["qty"]), "unit": r["unit"],
-                "date": str(r["received_on"]), "supplier": r["supplier_text"]}
+        return r and {"ref": f"goods_receipts:{rid}", "title": f"{r['grn_no']}: {r['description']}", "qty": _num(r["qty"]) or 0, "unit": r["unit"],
+                      "date": str(r["received_on"]), "supplier": r["supplier_text"]}
     if kind == "invoice":
         r = await conn.fetchrow("SELECT * FROM invoices WHERE id=$1", rid)
-        return {"ref": f"invoices:{rid}", "title": f"{r['invoice_no']}: {r['line_description']}", "qty": float(r["qty"]), "unit": r["unit"],
-                "date": str(r["invoice_date"]), "amount_inr": float(r["amount_inr"]), "supplier": r["supplier_text"], "gstin": r["supplier_gstin"]}
+        return r and {"ref": f"invoices:{rid}", "title": f"{r['invoice_no']}: {r['line_description']}", "qty": _num(r["qty"]) or 0, "unit": r["unit"],
+                      "date": str(r["invoice_date"]), "amount_inr": _num(r["amount_inr"]), "supplier": r["supplier_text"], "gstin": r["supplier_gstin"]}
     r = await conn.fetchrow("SELECT * FROM vendor_messages WHERE id=$1", rid)
-    return {"ref": f"vendor_messages:{rid}", "title": r["body"][:90], "date": str(r["at"].date()), "direction": r["direction"]}
+    return r and {"ref": f"vendor_messages:{rid}", "title": (r["body"] or "")[:90],
+                  "date": str(r["at"].date()) if r["at"] else "", "direction": r["direction"]}
 
 
 def _reasons(v) -> list:
@@ -298,7 +304,10 @@ async def trail(conn, po_id) -> dict:
     rows = sorted(rows, key=lambda r: (ORDER.index(r["kind_b"]), r["created_at"]))
     hops = []
     for r in rows:
-        hops.append({"link_id": str(r["id"]), "stage": r["kind_b"], "record": await _record(conn, r["kind_b"], r["id_b"]),
+        rec = await _record(conn, r["kind_b"], r["id_b"])
+        if rec is None:          # the linked row was deleted (re-seed, re-upload, cleanup): skip the stale link
+            continue
+        hops.append({"link_id": str(r["id"]), "stage": r["kind_b"], "record": rec,
                      "confidence": float(r["confidence"]), "method": r["method"], "reasons": _reasons(r["reasons"]), "status": r["status"]})
     stages = {h["stage"] for h in hops}
     qty = lambda st: sum(h["record"].get("qty", 0) for h in hops if h["stage"] == st and h["status"] != "needs_review")
@@ -321,7 +330,10 @@ async def review_queue(conn, org_id) -> list[dict]:
     out = []
     for r in rows:
         po = await conn.fetchrow("SELECT item FROM purchase_orders WHERE id=$1", r["id_a"])
+        rec = await _record(conn, r["kind_b"], r["id_b"])
+        if po is None or rec is None:
+            continue
         out.append({"link_id": str(r["id"]), "po_id": str(r["id_a"]), "po_item": po["item"], "stage": r["kind_b"],
-                    "record": await _record(conn, r["kind_b"], r["id_b"]), "confidence": float(r["confidence"]),
+                    "record": rec, "confidence": float(r["confidence"]),
                     "method": r["method"], "reasons": _reasons(r["reasons"])})
     return out

@@ -217,3 +217,10 @@ async def test_price_check_no_key(no_keys):
     from app.skills.tracker import price_check as pc
     env = await pc.price_check(FakeCtx(), pc.PriceCheckIn(claimed_increase_pct=5))
     assert env.result["configured"] is False and env.needs_human
+
+
+def test_chart_must_use_the_kit():
+    from app.skills.conductor.analyze import _kit_ok
+    assert _kit_ok("import cc_chart\ncc_chart.bar(['A'], [1])")
+    assert _kit_ok("print('no chart at all')")
+    assert not _kit_ok("import matplotlib.pyplot as plt\nplt.bar(['A'], [1])")

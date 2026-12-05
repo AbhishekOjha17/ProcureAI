@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import json
 import uuid
 from typing import Any
@@ -600,67 +601,76 @@ async def _latest_output(c, skill_id: str) -> dict:
 @router.get("/dashboard")
 async def dashboard(p: core.Principal = Depends(current_principal)):
     s = settings()
-    async with pool().acquire() as c:
-        hide_prices = await _prices_hidden(c, p)
-        pending = await c.fetchval("SELECT count(*) FROM approvals WHERE status='pending'")
-        findings = await c.fetchval("SELECT count(*) FROM findings WHERE status='open' AND needs_human")
-        at_risk = await c.fetchval("""SELECT count(*) FROM purchase_orders WHERE status='open'
-                                      AND (promised_date > need_by OR coalesce((state->>'p_late')::numeric, 0) > 0.5)""")
-        jobs7 = await c.fetchrow("""SELECT count(*) total, count(*) FILTER (WHERE principal->>'kind' <> 'user') by_agents
-                                    FROM jobs WHERE created_at > now() - interval '7 days'""")
-        wake24 = await c.fetchval("SELECT count(*) FROM agent_wakeups WHERE at > now() - interval '1 day'")
-        lev = await _latest_output(c, "auditor.bid_leveling")
-        cart = await _latest_output(c, "auditor.cartel_lens")
-        comp = await _latest_output(c, "auditor.compliance")
-        hidden = [0.0, 0.0]
-        for t in (lev.get("totals") or {}).values():
-            lo, hi = (t.get("adjusted_range") or [t.get("quoted"), t.get("quoted")])
-            hidden[0] += max(0, (lo or 0) - (t.get("quoted") or 0)); hidden[1] += max(0, (hi or 0) - (t.get("quoted") or 0))
-        llm = await c.fetchrow(
-            """SELECT count(*) calls, count(*) FILTER (WHERE cache_hit) cached, count(*) FILTER (WHERE error IS NOT NULL) errors,
+    # Each query gets its own pooled connection and they run together: one round trip to Neon instead of ~25 in a row.
+    async def q(kind: str, sql: str, *args):
+        async with pool().acquire() as c:
+            return await getattr(c, kind)(sql, *args)
+
+    async def w(fn, *args):
+        async with pool().acquire() as c:
+            return await fn(c, *args)
+
+    (hide_prices, pending, findings, at_risk, jobs7, wake24, lev, cart, comp, llm, by_provider_rows, sandbox, web, act,
+     working_rows, needs_rows, done_rows, pkg, wk_rows, lg) = await asyncio.gather(
+        w(_prices_hidden, p),
+        q("fetchval", "SELECT count(*) FROM approvals WHERE status='pending'"),
+        q("fetchval", "SELECT count(*) FROM findings WHERE status='open' AND needs_human"),
+        q("fetchval", """SELECT count(*) FROM purchase_orders WHERE status='open'
+                         AND (promised_date > need_by OR coalesce((state->>'p_late')::numeric, 0) > 0.5)"""),
+        q("fetchrow", """SELECT count(*) total, count(*) FILTER (WHERE principal->>'kind' <> 'user') by_agents
+                         FROM jobs WHERE created_at > now() - interval '7 days'"""),
+        q("fetchval", "SELECT count(*) FROM agent_wakeups WHERE at > now() - interval '1 day'"),
+        w(_latest_output, "auditor.bid_leveling"),
+        w(_latest_output, "auditor.cartel_lens"),
+        w(_latest_output, "auditor.compliance"),
+        q("fetchrow", """SELECT count(*) calls, count(*) FILTER (WHERE cache_hit) cached, count(*) FILTER (WHERE error IS NOT NULL) errors,
                       coalesce(sum(tokens_in),0) tin, coalesce(sum(tokens_out),0) tout,
                       coalesce(sum(tokens_in) FILTER (WHERE model LIKE '%120b%'),0) tin120, coalesce(sum(tokens_out) FILTER (WHERE model LIKE '%120b%'),0) tout120,
                       coalesce(sum(tokens_in) FILTER (WHERE model LIKE '%20b%' AND model NOT LIKE '%120b%'),0) tin20,
                       coalesce(sum(tokens_out) FILTER (WHERE model LIKE '%20b%' AND model NOT LIKE '%120b%'),0) tout20
-               FROM llm_calls WHERE at > date_trunc('day', now())""")
-        if_paid = (llm["tin120"] * s.price_in_120b + llm["tout120"] * s.price_out_120b + llm["tin20"] * s.price_in_20b + llm["tout20"] * s.price_out_20b) / 1e6
-        by_provider = _j(await c.fetch("""SELECT provider, count(*) calls, coalesce(sum(tokens_in+tokens_out),0) tokens FROM llm_calls
-                                         WHERE at > now() - interval '7 days' GROUP BY provider ORDER BY 2 DESC"""))
-        sandbox = await c.fetchrow("SELECT count(*) runs, coalesce(sum(duration_ms),0) ms FROM sandbox_runs WHERE created_at > now() - interval '7 days'")
-        web = await c.fetchval("SELECT count(*) FROM web_pages")
+               FROM llm_calls WHERE at > date_trunc('day', now())"""),
+        q("fetch", """SELECT provider, count(*) calls, coalesce(sum(tokens_in+tokens_out),0) tokens FROM llm_calls
+                      WHERE at > now() - interval '7 days' GROUP BY provider ORDER BY 2 DESC"""),
+        q("fetchrow", "SELECT count(*) runs, coalesce(sum(duration_ms),0) ms FROM sandbox_runs WHERE created_at > now() - interval '7 days'"),
+        q("fetchval", "SELECT count(*) FROM web_pages"),
         # activity: steps per agent per hour, last 24 h
-        act = await c.fetch("""SELECT date_trunc('hour', started_at) h, lane, count(*) n FROM trace_spans
-                               WHERE started_at > now() - interval '24 hours' AND lane IN ('auditor','tracker','scout','herald','receiver','conductor')
-                               GROUP BY 1, 2 ORDER BY 1""")
+        q("fetch", """SELECT date_trunc('hour', started_at) h, lane, count(*) n FROM trace_spans
+                      WHERE started_at > now() - interval '24 hours' AND lane IN ('auditor','tracker','scout','herald','receiver','conductor')
+                      GROUP BY 1, 2 ORDER BY 1"""),
         # board
-        working = _j(await c.fetch(
-            """SELECT j.id, j.goal, j.status, j.principal->>'id' started_by,
+        q("fetch", """SELECT j.id, j.goal, j.status, j.principal->>'id' started_by,
                       (SELECT split_part(skill_id,'.',1) FROM job_steps WHERE job_id=j.id ORDER BY step_key LIMIT 1) agent,
                       (SELECT count(*) FROM job_steps WHERE job_id=j.id) steps, (SELECT count(*) FROM job_steps WHERE job_id=j.id AND status='done') done
-               FROM jobs j WHERE j.status IN ('queued','running') ORDER BY j.created_at DESC LIMIT 6"""))
-        needs = _j(await c.fetch(
-            """SELECT a.id, a.action, a.payload->>'to' "to", a.payload->>'text' text, a.amount_inr, a.created_at,
+               FROM jobs j WHERE j.status IN ('queued','running') ORDER BY j.created_at DESC LIMIT 6"""),
+        q("fetch", """SELECT a.id, a.action, a.payload->>'to' "to", a.payload->>'text' text, a.amount_inr, a.created_at,
                       split_part(coalesce(f.skill_id,''),'.',1) agent, f.skill_id
-               FROM approvals a LEFT JOIN findings f ON f.id=a.finding_id WHERE a.status='pending' ORDER BY a.created_at DESC LIMIT 6"""))
-        done = _j(await c.fetch(
-            """SELECT j.id, j.goal, j.status, j.principal->>'id' started_by, j.updated_at,
+               FROM approvals a LEFT JOIN findings f ON f.id=a.finding_id WHERE a.status='pending' ORDER BY a.created_at DESC LIMIT 10"""),
+        q("fetch", """SELECT j.id, j.goal, j.status, j.principal->>'id' started_by, j.updated_at,
                       (SELECT split_part(skill_id,'.',1) FROM job_steps WHERE job_id=j.id ORDER BY step_key LIMIT 1) agent,
                       (SELECT count(*) FROM findings WHERE job_id=j.id) findings
                FROM jobs j WHERE j.status IN ('done','waiting_human','failed') AND j.updated_at > now() - interval '1 day'
-               ORDER BY j.updated_at DESC LIMIT 8"""))
-        pkg = await c.fetchrow("SELECT id, name FROM packages ORDER BY name LIMIT 1")
-        funnel = []
-        if pkg:
-            bids = await c.fetchval("SELECT count(*) FROM bids WHERE package_id=$1", pkg["id"])
-            lines = await c.fetchval("SELECT count(*) FROM bid_lines bl JOIN bids b ON b.id=bl.bid_id WHERE b.package_id=$1", pkg["id"])
-            asked = await c.fetchval("SELECT count(*) FROM vendor_messages WHERE package_id=$1 AND direction='out'", pkg["id"])
-            answered = await c.fetchval("SELECT count(*) FROM vendor_messages WHERE package_id=$1 AND direction='in'", pkg["id"])
-            funnel = [{"stage": "Bids", "n": bids}, {"stage": "Lines read", "n": lines},
-                      {"stage": "Flags", "n": len(cart.get("flagged") or []) + len(comp.get("issues") or [])},
-                      {"stage": "Asked", "n": asked}, {"stage": "Answered", "n": answered}]
-        wk = _j(await c.fetch("SELECT 'wakeup' kind, agent, summary text, reason, at FROM agent_wakeups ORDER BY at DESC LIMIT 15"))
-        lg = await c.fetch("""SELECT event_type, actor_type, actor_id, at FROM ledger_events
-                              WHERE event_type = ANY($1::text[]) ORDER BY id DESC LIMIT 15""", list(EVENT_WORDS))
+               ORDER BY j.updated_at DESC LIMIT 12"""),
+        q("fetchrow", "SELECT id, name FROM packages ORDER BY name LIMIT 1"),
+        q("fetch", "SELECT 'wakeup' kind, agent, summary text, reason, at FROM agent_wakeups ORDER BY at DESC LIMIT 15"),
+        q("fetch", """SELECT event_type, actor_type, actor_id, at FROM ledger_events
+                      WHERE event_type = ANY($1::text[]) ORDER BY id DESC LIMIT 15""", list(EVENT_WORDS)),
+    )
+    by_provider, working, needs, done, wk = _j(by_provider_rows), _j(working_rows), _j(needs_rows), _j(done_rows), _j(wk_rows)
+    hidden = [0.0, 0.0]
+    for t in (lev.get("totals") or {}).values():
+        lo, hi = (t.get("adjusted_range") or [t.get("quoted"), t.get("quoted")])
+        hidden[0] += max(0, (lo or 0) - (t.get("quoted") or 0)); hidden[1] += max(0, (hi or 0) - (t.get("quoted") or 0))
+    if_paid = (llm["tin120"] * s.price_in_120b + llm["tout120"] * s.price_out_120b + llm["tin20"] * s.price_in_20b + llm["tout20"] * s.price_out_20b) / 1e6
+    funnel = []
+    if pkg:
+        bids, lines, asked, answered = await asyncio.gather(
+            q("fetchval", "SELECT count(*) FROM bids WHERE package_id=$1", pkg["id"]),
+            q("fetchval", "SELECT count(*) FROM bid_lines bl JOIN bids b ON b.id=bl.bid_id WHERE b.package_id=$1", pkg["id"]),
+            q("fetchval", "SELECT count(*) FROM vendor_messages WHERE package_id=$1 AND direction='out'", pkg["id"]),
+            q("fetchval", "SELECT count(*) FROM vendor_messages WHERE package_id=$1 AND direction='in'", pkg["id"]))
+        funnel = [{"stage": "Bids", "n": bids}, {"stage": "Lines read", "n": lines},
+                  {"stage": "Flags", "n": len(cart.get("flagged") or []) + len(comp.get("issues") or [])},
+                  {"stage": "Asked", "n": asked}, {"stage": "Answered", "n": answered}]
     def who(r):
         aid = r["actor_id"] or ""
         if aid.startswith("agent:"):
@@ -781,6 +791,9 @@ async def records_trail(po_id: uuid.UUID, p: core.Principal = Depends(current_pr
             return await linking.trail(c, po_id)
         except ValueError as e:
             raise HTTPException(404, str(e))
+        except Exception as e:  # noqa: BLE001  say what broke instead of a bare 500
+            logging.getLogger("countercheck").exception("record trail failed for %s", po_id)
+            raise HTTPException(500, f"record trail failed: {type(e).__name__}: {e}")
 
 
 @router.get("/records/review")
@@ -859,3 +872,64 @@ async def import_schedule(project_id: uuid.UUID, document_id: uuid.UUID, p: core
             await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="schedule_imported", subject=str(project_id),
                                 payload={"activities": len(rows), "project_days": cp.get("end"), "document_id": str(document_id)})
     return {"activities": len(rows), "project_days": cp.get("end"), "critical_path": cp.get("critical_path")}
+
+
+
+# ------------------------------------------------------------------ MCP page: servers, tools, API keys
+class KeyIn(BaseModel):
+    name: str
+
+
+@router.get("/mcp/info")
+async def mcp_info(request: Request, p: core.Principal = Depends(current_principal)):
+    from app.mcp.servers import AGENTS as MCP_AGENTS, OWNER as MCP_OWNER
+    base = (settings().public_base_url or str(request.base_url)).rstrip("/")
+    tools: dict[str, list] = {a: [] for a in MCP_AGENTS}
+    for m in core.REGISTRY.values():
+        a = MCP_OWNER.get(m.agent, m.agent)
+        tools[a if a in tools else "conductor"].append({"name": m.name, "skill": m.id, "description": m.description, "status": m.status})
+    tools["conductor"] += [{"name": "run_job", "skill": None, "description": "Start a job from a template (check_bids, watch_orders).", "status": "real"},
+                           {"name": "get_job", "skill": None, "description": "Status of a job and each finished step.", "status": "real"}]
+    return {"base_url": base, "header": "x-api-key", "query_param": "key",
+            "servers": [{"agent": a, "url": f"{base}/mcp/{a}/mcp", "tools": tools[a]} for a in MCP_AGENTS],
+            "is_admin": await _is_admin(p)}
+
+
+async def _is_admin(p: core.Principal) -> bool:
+    if p.kind != "user":
+        return False
+    async with pool().acquire() as c:
+        return bool(await c.fetchval("SELECT is_admin FROM users WHERE id=$1", uuid.UUID(p.id)))
+
+
+@router.get("/api-keys")
+async def list_api_keys(p: core.Principal = Depends(require_admin)):
+    async with pool().acquire() as c:
+        return _j(await c.fetch(
+            """SELECT k.id, k.name, k.key_prefix, k.daily_quota, k.revoked, k.created_at,
+                      coalesce((SELECT calls FROM api_key_usage u WHERE u.api_key_id=k.id AND u.day=current_date), 0) calls_today
+               FROM api_keys k ORDER BY k.created_at DESC"""))
+
+
+@router.post("/api-keys")
+async def create_api_key(body: KeyIn, p: core.Principal = Depends(require_admin)):
+    import secrets
+    name = body.name.strip()[:80] or "MCP client"
+    async with pool().acquire() as c:
+        role = await c.fetchrow("SELECT id, org_id FROM roles WHERE name='Outside agent (MCP)'")
+        if role is None:
+            raise HTTPException(409, "the 'Outside agent (MCP)' role is missing: run python -m seed.load")
+        raw = "cc_live_" + secrets.token_urlsafe(24)
+        kid = await c.fetchval("""INSERT INTO api_keys (org_id, role_id, name, key_prefix, key_hash, daily_quota)
+                                  VALUES ($1,$2,$3,$4,$5,500) RETURNING id""",
+                               role["org_id"], role["id"], name, raw[:12], hashlib.sha256(raw.encode()).hexdigest())
+        await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="api_key_created", subject=str(kid), payload={"name": name})
+    return {"id": str(kid), "name": name, "key": raw, "note": "Shown once. Store it somewhere safe."}
+
+
+@router.post("/api-keys/{key_id}/revoke")
+async def revoke_api_key(key_id: uuid.UUID, p: core.Principal = Depends(require_admin)):
+    async with pool().acquire() as c:
+        n = await c.execute("UPDATE api_keys SET revoked=true WHERE id=$1", key_id)
+        await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="api_key_revoked", subject=str(key_id))
+    return {"revoked": n.endswith("1")}

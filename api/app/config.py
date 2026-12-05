@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     demo_mode: bool = True                 # enables simulated clock + /demo routes
 
     database_url: str = ""                 # Neon DIRECT connection string
-    db_pool_max: int = 5
+    db_pool_max: int = 10
+    auto_migrate: bool = True        # apply schema.sql at start-up (safe to re-run)
 
     groq_api_key: str = ""
     gemini_api_key: str = ""

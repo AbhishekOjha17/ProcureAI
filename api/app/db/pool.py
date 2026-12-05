@@ -22,7 +22,9 @@ async def open_pool() -> asyncpg.Pool:
             raise RuntimeError("DATABASE_URL is empty. Put your Neon direct connection string in api/.env")
         # statement_cache_size=0 keeps us safe if someone uses Neon's -pooler URL (PgBouncer transaction mode)
         _pool = await asyncpg.create_pool(s.database_url, min_size=1, max_size=s.db_pool_max,
-                                          init=_init, statement_cache_size=0, command_timeout=60)
+                                          init=_init, statement_cache_size=0, command_timeout=60,
+                                          # Neon drops idle connections; recycle ours before that happens
+                                          max_inactive_connection_lifetime=120)
     return _pool
 
 

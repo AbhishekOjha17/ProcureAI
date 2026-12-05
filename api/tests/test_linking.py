@@ -167,3 +167,18 @@ async def test_skill_runs_through_core(db):
     assert r["claims"] and all(cl["sources"] for cl in r["claims"])
     one = await core.run("records.link", {"po_id": str(await _po(c, "apfc"))}, core.SYSTEM, conn=c)
     assert len(one.result["trails"]) == 1
+
+
+@needs_db
+async def test_trail_skips_links_to_deleted_rows(db):
+    """A linked row deleted later (re-seed, re-upload, cleanup) used to crash the trail with a 500."""
+    from app.linking import engine
+    c, org = db
+    await engine.link_all(c, org)
+    po = await _po(c, "busduct")
+    msg = await c.fetchval("SELECT id_b FROM record_links WHERE id_a=$1 AND kind_b='vendor_message' LIMIT 1", po)
+    await c.execute("DELETE FROM vendor_messages WHERE id=$1", msg)
+    t = await engine.trail(c, po)
+    assert all(h["record"] for h in t["chain"])
+    assert str(msg) not in {h["record"]["ref"].split(":")[1] for h in t["chain"]}
+    assert isinstance(await engine.review_queue(c, org), list)

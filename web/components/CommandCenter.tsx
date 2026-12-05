@@ -2,7 +2,7 @@
 import Gate from "./Gate";
 // Command center: what the agents did on their own, what they need from you, and what it cost.
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { AGENTS, agentOf, ago, colorOf, inr } from "@/lib/agents";
@@ -16,11 +16,14 @@ export default function CommandCenter({ name }: { name?: string }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
-  const load = () => api("dashboard").then((x) => { setD(x); setErr(""); }).catch((e) => setErr(e.message));
+  const inFlight = useRef(false);
+  // poll every 6 s, but never stack a new request on top of a slow one
+  const load = () => { if (inFlight.current) return Promise.resolve(); inFlight.current = true;
+    return api("dashboard").then((x) => { setD(x); setErr(""); }).catch((e) => setErr(e.message)).finally(() => { inFlight.current = false; }); };
   useEffect(() => { load(); const t = setInterval(load, 6000); return () => clearInterval(t); }, []);
   async function decide(id: string, how: "approve" | "reject") {
     setBusy(id);
-    try { await api(`approvals/${id}/${how}`, { json: {} }); await load(); } catch (e: any) { setErr(e.message); } finally { setBusy(""); }
+    try { await api(`approvals/${id}/${how}`, { json: {} }); inFlight.current = false; await load(); } catch (e: any) { setErr(e.message); } finally { setBusy(""); }
   }
   if (!d) return <p className="note">{err || "Loading…"}</p>;
   const k = d.kpis, c = d.cost;
@@ -67,42 +70,59 @@ export default function CommandCenter({ name }: { name?: string }) {
       </div>
     </div>
 
-    <div className="grid g3 mb" style={{ alignItems: "start" }}>
-      <div className="col"><h3>Agents working <span>{d.board.working.length}</span></h3>
-        {d.board.working.length === 0 && <div className="tile"><span className="m">All quiet. Next wake-ups on the Agents page.</span></div>}
-        {d.board.working.map((j: any) => (<Link key={j.id} href={`/anatomy/${j.id}`} className="tile">
-          <div className="row" style={{ gap: 8, marginBottom: 6 }}><Avatar agent={agentOf(j.agent)} size={20} /><span className="t">{j.goal}</span></div>
-          <div className="bar"><i style={{ width: `${j.steps ? (100 * j.done) / j.steps : 10}%` }} /></div>
-          <div className="m" style={{ marginTop: 6 }}>{j.done}/{j.steps} steps · {by(j.started_by)}</div></Link>))}</div>
-      <div className="col"><h3>Needs you <span>{d.board.needs_you.length}</span></h3>
-        {d.board.needs_you.length === 0 && <div className="tile"><span className="m">Nothing waiting.</span></div>}
-        {d.board.needs_you.map((a: any) => (<div key={a.id} className="tile dark">
-          <div className="row between" style={{ marginBottom: 4 }}><span className="row" style={{ gap: 8 }}><Avatar agent={agentOf(a.agent) || "herald"} size={20} />
-            <span className="t">{ACTION[a.action] || a.action}{a.to ? `: ${a.to}` : ""}</span></span><span className="m">{ago(a.created_at)}</span></div>
-          {a.text && <div className="m" style={{ margin: "6px 0 10px", lineHeight: 1.45 }}>{a.text.length > 150 ? a.text.slice(0, 150) + "…" : a.text}</div>}
-          <div className="row"><Gate skill={a.skill_id || ""} need={3}><button className="btn small light" disabled={busy === a.id} onClick={() => decide(a.id, "approve")}><Check size={13} />Approve</button></Gate>
-            <button className="btn small" style={{ background: "transparent", borderColor: "#3a3d44" }} disabled={busy === a.id} onClick={() => decide(a.id, "reject")}><X size={13} />Reject</button></div>
-        </div>))}</div>
-      <div className="col"><h3>Done today <span>{d.board.done.length}</span></h3>
-        {d.board.done.map((j: any) => (<Link key={j.id} href={`/anatomy/${j.id}`} className="tile">
-          <div className="row" style={{ gap: 8 }}><Avatar agent={agentOf(j.agent)} size={20} /><span className="t">{j.goal}</span></div>
-          <div className="m" style={{ marginTop: 4 }}>{by(j.started_by)} · {ago(j.updated_at)}{j.findings ? ` · ${j.findings} finding${j.findings > 1 ? "s" : ""}` : ""}</div></Link>))}</div>
-    </div>
-
-    <div className="grid g-main">
-      <div className="card"><div className="row between"><h2 style={{ margin: 0 }}>Agent activity</h2>
-        <div className="legend">{["auditor", "tracker", "scout", "herald", "conductor"].map((a) => <span key={a}><i style={{ background: AGENTS[a].color }} />{a}</span>)}</div></div>
-        <Activity hours={d.activity} /></div>
+    <div className="grid g-main mb" style={{ alignItems: "start" }}>
+      <Board board={d.board} busy={busy} decide={decide} />
       <div className="card"><h2>Live</h2>
         {d.feed.length === 0 && <p className="note">Agents haven't woken up yet.</p>}
-        {d.feed.slice(0, 9).map((f: any, i: number) => (<div key={i} className="feed-item">
+        {d.feed.slice(0, 10).map((f: any, i: number) => (<div key={i} className="feed-item">
           <time>{new Date(f.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</time>
-          <span className="dotc" style={{ width: 7, height: 7, borderRadius: 9, background: colorOf(f.agent), marginTop: 5, flex: "none" }} />
-          <span><b style={{ fontWeight: 600, textTransform: "capitalize" }}>{f.agent}</b> {f.kind === "wakeup" && f.reason !== "manual" ? <span className="note">({f.reason}) </span> : null}{f.text}</span>
+          <span className="dotc" style={{ width: 7, height: 7, borderRadius: 9, background: colorOf(f.agent), marginTop: 6, flex: "none" }} />
+          <span><b style={{ fontWeight: 600, textTransform: "capitalize" }}>{f.agent}</b> {f.text}{f.kind === "wakeup" && f.reason !== "manual" ? <span className="note"> ({f.reason})</span> : null}</span>
         </div>))}
       </div>
     </div>
+
+    <div className="card"><div className="row between"><h2 style={{ margin: 0 }}>Agent activity, last 24 hours</h2>
+      <div className="legend">{["auditor", "tracker", "scout", "herald", "conductor"].map((a) => <span key={a} style={{ textTransform: "capitalize" }}><i style={{ background: AGENTS[a].color }} />{a}</span>)}</div></div>
+      <Activity hours={d.activity} /></div>
   </>);
+}
+
+// One card for the agent board: a dropdown picks Needs you, Agents working or Done today (no half-empty columns).
+const VIEWS = { needs: "Needs you", working: "Agents working", done: "Done today" } as const;
+type BoardView = keyof typeof VIEWS;
+function Board({ board, busy, decide }: { board: any; busy: string; decide: (id: string, how: "approve" | "reject") => void }) {
+  const count: Record<BoardView, number> = { needs: board.needs_you.length, working: board.working.length, done: board.done.length };
+  const [pick, setPick] = useState<BoardView | null>(null);
+  const view: BoardView = pick || (count.needs ? "needs" : count.working ? "working" : "done");
+  return (<div className="card">
+    <div className="row between" style={{ marginBottom: 16 }}>
+      <h2 style={{ margin: 0 }}>{VIEWS[view]} <span className="mono" style={{ color: "var(--muted)", fontWeight: 400, marginLeft: 4 }}>{count[view]}</span></h2>
+      <select aria-label="Show" value={view} onChange={(e) => setPick(e.target.value as BoardView)} style={{ width: "auto", fontWeight: 500, padding: "6px 34px 6px 12px", borderRadius: 999 }}>
+        {(Object.keys(VIEWS) as BoardView[]).map((k) => <option key={k} value={k}>{VIEWS[k]} ({count[k]})</option>)}</select>
+    </div>
+    {view === "needs" && (count.needs === 0 ? <p className="note">Nothing waiting. Agents will put anything that needs your approval here.</p> :
+      <div style={{ display: "grid", gap: 12 }}>{board.needs_you.map((a: any) => (<div key={a.id} className="tile dark" style={{ margin: 0 }}>
+        <div className="row between" style={{ marginBottom: 4, flexWrap: "nowrap" }}><span className="row" style={{ gap: 8, flexWrap: "nowrap", minWidth: 0 }}><Avatar agent={agentOf(a.agent) || "herald"} size={22} />
+          <span className="t" style={{ margin: 0 }}>{ACTION[a.action] || a.action}{a.to ? `: ${a.to}` : ""}</span></span><span className="m mono" style={{ whiteSpace: "nowrap" }}>{ago(a.created_at)}</span></div>
+        {a.text && <div className="m" style={{ margin: "8px 0 12px", lineHeight: 1.5 }}>{a.text.length > 220 ? a.text.slice(0, 220) + "…" : a.text}</div>}
+        <div className="row"><Gate skill={a.skill_id || ""} need={3}><button className="btn small light" disabled={busy === a.id} onClick={() => decide(a.id, "approve")}><Check size={13} />Approve</button></Gate>
+          <button className="btn small" style={{ background: "transparent", borderColor: "#3a3d44" }} disabled={busy === a.id} onClick={() => decide(a.id, "reject")}><X size={13} />Reject</button></div>
+      </div>))}</div>)}
+    {view === "working" && (count.working === 0 ? <p className="note">All quiet. Next wake-ups are on the Agents page.</p> :
+      board.working.map((j: any) => (<Link key={j.id} href={`/anatomy/${j.id}`} style={{ display: "block", padding: "12px 0", borderTop: "1px solid var(--line)" }}>
+        <div className="row" style={{ gap: 10, marginBottom: 8 }}><Avatar agent={agentOf(j.agent)} size={22} /><b style={{ fontWeight: 600 }}>{j.goal}</b>
+          <span className="note mono" style={{ marginLeft: "auto" }}>{j.done}/{j.steps} steps</span></div>
+        <div className="bar"><i style={{ width: `${j.steps ? (100 * j.done) / j.steps : 10}%` }} /></div></Link>)))}
+    {view === "done" && (count.done === 0 ? <p className="note">Nothing finished in the last 24 hours.</p> :
+      <table><tbody>{board.done.map((j: any) => (<tr key={j.id}>
+        <td style={{ width: 30 }}><Avatar agent={agentOf(j.agent)} size={22} /></td>
+        <td><Link href={`/anatomy/${j.id}`} style={{ fontWeight: 500 }}>{j.goal}</Link><div className="note">{by(j.started_by)}</div></td>
+        <td style={{ color: j.status === "failed" ? "var(--bad)" : j.status === "waiting_human" ? "var(--warn)" : "var(--good)", fontWeight: 500, whiteSpace: "nowrap" }}>
+          {j.status === "waiting_human" ? "needs a person" : j.status}</td>
+        <td className="num" style={{ whiteSpace: "nowrap" }}>{j.findings ? `${j.findings} finding${j.findings > 1 ? "s" : ""}` : ""}</td>
+        <td className="num" style={{ whiteSpace: "nowrap", color: "var(--muted)" }}>{ago(j.updated_at)}</td></tr>))}</tbody></table>)}
+  </div>);
 }
 
 const by = (s?: string) => (s || "").startsWith("agent:") ? `started by ${s!.slice(6)}` : s === "system" ? "started by an event" : "started by a person";
