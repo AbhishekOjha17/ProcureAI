@@ -49,5 +49,5 @@ export default function Orders() {
 
       </div>
     </div>
-    {sel && <OrderPanel po={sel} onClose={() => setSel(null)} />}</>);
+    {sel && <OrderPanel key={sel.id} po={sel} onClose={() => setSel(null)} />}</>);
 }

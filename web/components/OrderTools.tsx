@@ -76,7 +76,7 @@ export function CriticalPath() {
 
 // One order: draft a follow-up email (needs approval), find alternatives, check a price-rise claim.
 export function OrderPanel({ po, onClose }: { po: any; onClose: () => void }) {
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState<Record<string, boolean>>({});   // one flag per column
   const [err, setErr] = useState("");
   const [mail, setMail] = useState<any>(null);
   const [alts, setAlts] = useState<any>(null);
@@ -88,8 +88,8 @@ export function OrderPanel({ po, onClose }: { po: any; onClose: () => void }) {
   useEffect(() => { loadMsgs(); }, [po.id]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   async function go(what: string, fn: () => Promise<void>) {
-    setBusy(what); setErr("");
-    try { await fn(); } catch (e: any) { setErr(e.message); } finally { setBusy(""); }
+    setBusy((b) => ({ ...b, [what]: true })); setErr("");
+    try { await fn(); } catch (e: any) { setErr(e.message); } finally { setBusy((b) => ({ ...b, [what]: false })); }
   }
   return (<div className="card" style={{ marginTop: 14 }}>
     <div className="row between"><h2>{po.item} <span className="note">· {po.vendor || po.short}</span></h2><button className="btn ghost small" onClick={onClose}>Close</button></div>
@@ -97,9 +97,9 @@ export function OrderPanel({ po, onClose }: { po: any; onClose: () => void }) {
     <div className="grid g3">
       <div>
         <h3>Chase the vendor</h3>
-        <div className="row"><Gate skill="tracker.followups"><button className="btn small" disabled={!!busy} onClick={() => go("mail", async () => setMail(await runSkill("tracker.followups", { po_id: po.id, tone: "polite" })))}>Draft polite</button></Gate>
-          <button className="btn ghost small" disabled={!!busy} onClick={() => go("mail", async () => setMail(await runSkill("tracker.followups", { po_id: po.id, tone: "firm" })))}>Draft firm</button></div>
-        {busy === "mail" && <p className="note">Drafting…</p>}
+        <div className="row"><Gate skill="tracker.followups"><button className="btn small" disabled={busy.mail} onClick={() => go("mail", async () => setMail(await runSkill("tracker.followups", { po_id: po.id, tone: "polite" })))}>Draft polite</button></Gate>
+          <button className="btn ghost small" disabled={busy.mail} onClick={() => go("mail", async () => setMail(await runSkill("tracker.followups", { po_id: po.id, tone: "firm" })))}>Draft firm</button></div>
+        {busy.mail && <p className="note">Drafting…</p>}
         {mail && (<div className="callout info" style={{ marginTop: 8 }}>
           <div className="note">To: {mail.env.result.to || "(no email on file)"} · {mail.env.result.will_send ? "will really be emailed" : "will be simulated"}</div>
           <b>{mail.env.result.subject}</b><p style={{ whiteSpace: "pre-wrap", margin: "6px 0" }}>{mail.env.result.text}</p>
@@ -110,7 +110,7 @@ export function OrderPanel({ po, onClose }: { po: any; onClose: () => void }) {
       </div>
       <div>
         <h3>Find an alternative <Label kind="sourced" /></h3>
-        <Gate skill="tracker.alternatives"><button className="btn small" disabled={!!busy} onClick={() => go("alts", async () => setAlts((await runSkill("tracker.alternatives", { po_id: po.id })).env))}>{busy === "alts" ? "Searching…" : "Search the web"}</button></Gate>
+        <Gate skill="tracker.alternatives"><button className="btn small" disabled={busy.alts} onClick={() => go("alts", async () => setAlts((await runSkill("tracker.alternatives", { po_id: po.id })).env))}>{busy.alts ? "Searching…" : "Search the web"}</button></Gate>
         {alts?.result?.configured === false && <p className="note">Needs TAVILY_API_KEY in api/.env.</p>}
         {alts?.result?.options?.map((o: any, i: number) => (<div key={i} className="note" style={{ marginTop: 8 }}><b>{o.maker} {o.model}</b><br />{o.key_specs}<br />
           <a href={o.source_url} target="_blank" rel="noreferrer">{host(o.source_url)}</a></div>))}
@@ -120,10 +120,10 @@ export function OrderPanel({ po, onClose }: { po: any; onClose: () => void }) {
         <h3>Check a price-rise claim <Tip t="Compares the vendor's claim with a public producer price index (US FRED)." /> <Label kind="measured" /></h3>
         <div className="row"><input value={claim} onChange={(e) => setClaim(e.target.value)} style={{ width: 60 }} /> %
           <select value={index} onChange={(e) => setIndex(e.target.value)}>{["switchgear", "copper", "aluminium", "steel"].map((k) => <option key={k}>{k}</option>)}</select>
-          <button className="btn small" disabled={!!busy} onClick={() => go("price", async () => setPrice((await runSkill("tracker.price_check", { claimed_increase_pct: Number(claim), index, months: 6, po_id: po.id })).env))}>{busy === "price" ? "Checking…" : "Check"}</button></div>
+          <button className="btn small" disabled={busy.price} onClick={() => go("price", async () => setPrice((await runSkill("tracker.price_check", { claimed_increase_pct: Number(claim), index, months: 6, po_id: po.id })).env))}>{busy.price ? "Checking…" : "Check"}</button></div>
         {price?.result?.configured === false && <p className="note">Needs FRED_API_KEY in api/.env (free).</p>}
         {price?.result?.verdict && (<div className={`callout ${price.result.flagged ? "warn" : "info"}`} style={{ marginTop: 8 }}>{price.result.verdict}
-          <div className="note">{price.result.series_title} ({price.result.series_id}), {price.result.from} → {price.result.to}. Worked out in: {price.result.computed_in === "e2b" ? "E2B sandbox" : "our server"}.</div></div>)}
+          <div className="note">{price.result.series_title} ({price.result.series_id}), {price.result.from?.date} → {price.result.to?.date}. Worked out in: {price.result.computed_in === "sandbox" ? "E2B sandbox" : "our server"}.</div></div>)}
         {price?.reason && !price.result?.verdict && <p className="note">{price.reason}</p>}
       </div>
     </div>
