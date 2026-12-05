@@ -84,12 +84,6 @@ class AnyIn(BaseModel):
     query: str = ""
 
 
-_stub("tracker.followups", "Send routine follow-ups within policy and read vendor replies")
-_stub("tracker.critical_items", "Rank items by schedule slack using the critical path", AnyIn)
-_stub("tracker.lead_time", "Estimate a P10/P50/P90 lead time from market backlog and the vendor's history")
-_stub("tracker.price_check", "Compare a claimed price rise with the public price index over the same months", AnyIn)
-_stub("tracker.alternatives", "List registry models that meet every must-have rule for a late item")
 _stub("scout.spec_funnel", "Turn spec clauses into rules and count how many makers survive each one", AnyIn)
-_stub("scout.vendor_discovery", "Find candidate vendors from public award records", AnyIn)
 _stub("receiver.arrival_check", "Read a nameplate photo and compare it with the promises", AnyIn)
 _stub("receiver.close_loop", "Update promises and vendor stats after delivery", AnyIn)

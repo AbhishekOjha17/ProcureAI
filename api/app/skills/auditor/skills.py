@@ -26,7 +26,25 @@ async def load_package(ctx: SkillContext, package_id: str) -> dict:
         """SELECT b.id bid_id, b.total, v.id vendor_id, v.short, v.name vendor, d.id doc_id, d.filename, d.content
            FROM bids b JOIN vendors v ON v.id=b.vendor_id LEFT JOIN documents d ON d.id=b.document_id
            WHERE b.package_id=$1 ORDER BY v.short""", pid)
-    return {"package": dict(pkg), "bids": [dict(r) for r in rows]}
+    bids = [dict(r) for r in rows]
+    for b in bids:
+        b["stored_lines"] = [dict(x) for x in await ctx.conn.fetch(
+            "SELECT item_code, description, kind, qty, unit, unit_price, page, status FROM bid_lines WHERE bid_id=$1 ORDER BY line_no", b["bid_id"])]
+    return {"package": dict(pkg), "bids": bids}
+
+
+def parse_bid(b: dict) -> bidparse.ParsedBid:
+    """Parse the bid PDF. If it is not in our row format (an uploaded bid), use the lines stored at upload time."""
+    pb = bidparse.parse(bytes(b["content"]))
+    stored = b.get("stored_lines") or []
+    if len(pb.lines) < 3 and len(stored) >= 3:
+        pb.lines = [bidparse.BidLine(code=x["item_code"], description=x["description"], kind=x["kind"], qty=float(x["qty"]),
+                                     unit=x["unit"], unit_price=float(x["unit_price"]) if x["unit_price"] is not None else None,
+                                     page=x["page"] or 1) for x in stored if x["status"] != "unmatched"]
+    return pb
+
+
+MIN_SHARED_LINES = 5   # below this, a pair comparison is noise (e.g. a partial bid with 2 labour lines)
 
 
 def doc_ref(doc_id, page=None) -> str:
@@ -47,7 +65,7 @@ async def level(ctx: SkillContext, package_id: str) -> Envelope:
     parsed, sources = {}, []
     async with ctx.tracer.span("auditor", "parse_bid_pdfs") as sp:
         for b in data["bids"]:
-            parsed[b["short"]] = bidparse.parse(bytes(b["content"]))
+            parsed[b["short"]] = parse_bid(b)
             sources.append(Source(kind="doc", ref=doc_ref(b["doc_id"]), quote=b["filename"]))
         sp["attrs"]["bids"] = len(parsed)
     codes = sorted({l.code for p in parsed.values() for l in p.lines})
@@ -95,7 +113,7 @@ async def cartel_lens(ctx: SkillContext, inp: PackageIn) -> Envelope:
     m = models()
     data = await load_package(ctx, inp.package_id)
     rfq = data["package"]["rfq_text"]
-    parsed = {b["short"]: bidparse.parse(bytes(b["content"])) for b in data["bids"]}
+    parsed = {b["short"]: parse_bid(b) for b in data["bids"]}
     docs = {b["short"]: b["doc_id"] for b in data["bids"]}
     pairs, flagged = [], []
     for x, y in itertools.combinations(sorted(parsed), 2):
@@ -104,10 +122,14 @@ async def cartel_lens(ctx: SkillContext, inp: PackageIn) -> Envelope:
             feats, ev = bidparse.pair_features(parsed[x], parsed[y], rfq, others)
             score = m.pair.score(feats) if m.pair else {"probability": None, "shap": {}}
             agree = ev["signal_types_agreeing"]
-            is_flag = bool(score["probability"] is not None and score["probability"] >= 0.5 and len(agree) >= 2)
+            enough = ev["price"]["lines_compared"] >= MIN_SHARED_LINES
+            is_flag = bool(enough and score["probability"] is not None and score["probability"] >= 0.5 and len(agree) >= 2)
+            if not enough:
+                ev["note"] = f"Only {ev['price']['lines_compared']} priced labour lines in common (need {MIN_SHARED_LINES}): not enough to judge, never flagged."
             sp["decision"] = {"question": f"Were {x} and {y} priced independently?",
                               "probability_not_independent": score["probability"], "signal_types": agree,
-                              "rule": "flag only if probability >= 0.5 AND 2+ signal types agree", "flagged": is_flag}
+                              "rule": f"flag only if probability >= 0.5 AND 2+ signal types agree AND >= {MIN_SHARED_LINES} shared priced lines",
+                              "flagged": is_flag}
         item = {"pair": x + y, "probability": score["probability"], "features": feats, "shap": score["shap"],
                 "evidence": ev, "flagged": is_flag,
                 "sources": [doc_ref(docs[x], 1), doc_ref(docs[y], 1)]}
@@ -230,5 +252,3 @@ def _stub(sid: str, desc: str):
     return _f
 
 
-_stub("auditor.track_record", "Match the vendor to public safety records and our own kept/broken promises")
-_stub("auditor.compliance", "Check a submittal clause by clause against the specification, citing both documents")

@@ -1,4 +1,5 @@
 "use client";
+import Tip from "./Tip";
 import { useState } from "react";
 import { pct } from "@/lib/api";
 import Label from "./Label";
@@ -27,10 +28,9 @@ export default function CartelLens({ env }: { env: any }) {
     ) : <div className="callout info" style={{ marginBottom: 14 }}>No pair shows 2 or more agreeing signals. Nothing to escalate.</div>}
     <div className="grid g-main">
       <div className="card">
-        <div className="row between"><h2>Pair matrix</h2><Label kind={env.meta?.label} /></div>
-        <p className="note">Probability that two bids were not priced independently. A pair is flagged only if it is 50% or more AND 2+ signal types agree.</p>
+        <div className="row between"><h2>Pair matrix <Tip t="Chance two bids were not priced independently. Flagged only at 50%+ AND when 2+ kinds of evidence agree." /></h2><Label kind={env.meta?.label} /></div>
         <table style={{ width: "auto" }}><tbody>
-          <tr><td /> {vendors.slice(1).map((v) => <th key={v} style={{ textAlign: "center" }}>{v}</th>)}</tr>
+          <tr><td />{vendors.slice(1).map((v) => <th key={v} style={{ textAlign: "center" }}>{v}</th>)}</tr>
           {vendors.slice(0, -1).map((a) => (<tr key={a}><th>{a}</th>{vendors.slice(1).map((b) => {
             if (a >= b) return <td key={b} />;
             const q = byPair[a + b]; const prob = q?.probability ?? 0;
@@ -55,7 +55,7 @@ export default function CartelLens({ env }: { env: any }) {
         <table><thead><tr><th>Line</th><th className="num">{p.pair[0]}</th><th className="num">{p.pair[1]}</th><th className="num">Ratio</th></tr></thead>
           <tbody>{p.evidence.price.examples.slice(0, 5).map((x: any) => (<tr key={x.code}><td className="mono">{x.code}</td><td className="num">{x.a.toLocaleString("en-IN")}</td><td className="num">{x.b.toLocaleString("en-IN")}</td><td className="num mono">{x.ratio}</td></tr>))}</tbody></table>
         <h3 style={{ marginTop: 14 }}>Shared text</h3>
-        {p.evidence.text.shared_sentences.length === 0 && <p className="note">No sentence found in only these two bids.</p>}
+        {p.evidence.text.shared_sentences.length === 0 && <p className="note">None</p>}
         {p.evidence.text.shared_sentences.slice(0, 3).map((s: string, i: number) => (<p key={i} className="quote" dangerouslySetInnerHTML={{ __html:
           s.replace(/</g, "&lt;").replace(new RegExp(`\\b(${(p.evidence.text.shared_misspellings || []).join("|") || "$^"})\\b`, "gi"), '<span class="miss">$1</span>') }} />))}
         {p.evidence.text.shared_misspellings.length > 0 && <p className="note">Same misspellings in both: {p.evidence.text.shared_misspellings.join(", ")}</p>}

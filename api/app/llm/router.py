@@ -67,16 +67,24 @@ async def _groq(model: str, messages: list[dict], max_tokens: int, client: httpx
     s = settings()
     if not s.groq_api_key:
         raise RuntimeError("no GROQ_API_KEY")
-    est = sum(len(m["content"]) for m in messages) // 3 + max_tokens
+    # gpt-oss models "think" first and the thinking counts against the token limit:
+    # keep thinking short and give it its own headroom, or the answer comes back empty.
+    reasoning = "gpt-oss" in model
+    limit = max_tokens + (800 if reasoning else 0)
+    est = sum(len(m["content"]) for m in messages) // 3 + limit
     if not _bucket(model).take(est):
         raise RuntimeError("local tokens-per-minute guard")
     r = await client.post(GROQ_URL, headers={"Authorization": f"Bearer {s.groq_api_key}"},
-                          json={"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.2})
+                          json={"model": model, "messages": messages, "max_completion_tokens": limit, "temperature": 0.2,
+                                **({"reasoning_effort": "low"} if reasoning else {})})
     if r.status_code == 429:
         raise RuntimeError(f"groq 429: {r.text[:200]}")
     r.raise_for_status()
     d = r.json()
-    return {"text": d["choices"][0]["message"]["content"] or "", "tokens_in": d.get("usage", {}).get("prompt_tokens", 0),
+    text = d["choices"][0]["message"].get("content") or ""
+    if not text.strip():
+        raise RuntimeError(f"empty answer (finish_reason={d['choices'][0].get('finish_reason')})")
+    return {"text": text, "tokens_in": d.get("usage", {}).get("prompt_tokens", 0),
             "tokens_out": d.get("usage", {}).get("completion_tokens", 0)}
 
 
@@ -87,13 +95,18 @@ async def _gemini(messages: list[dict], max_tokens: int, client: httpx.AsyncClie
     system = "\n".join(m["content"] for m in messages if m["role"] == "system")
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]}
                 for m in messages if m["role"] != "system"]
-    body: dict[str, Any] = {"contents": contents, "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.2}}
+    gen: dict[str, Any] = {"maxOutputTokens": max_tokens, "temperature": 0.2}
+    if "flash" in s.gemini_model:
+        gen["thinkingConfig"] = {"thinkingBudget": 0}      # thinking would eat the output budget
+    body: dict[str, Any] = {"contents": contents, "generationConfig": gen}
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
     r = await client.post(GEMINI_URL.format(model=s.gemini_model), headers={"x-goog-api-key": s.gemini_api_key}, json=body)
     r.raise_for_status()
     d = r.json()
-    text = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
+    text = "".join(p.get("text", "") for p in d["candidates"][0].get("content", {}).get("parts", []))
+    if not text.strip():
+        raise RuntimeError(f"empty answer (finishReason={d['candidates'][0].get('finishReason')})")
     u = d.get("usageMetadata", {})
     return {"text": text, "tokens_in": u.get("promptTokenCount", 0), "tokens_out": u.get("candidatesTokenCount", 0)}
 
@@ -115,6 +128,9 @@ async def complete(*, task: str, messages: list[dict], conn: asyncpg.Connection,
             cache_hit, replay, int((time.perf_counter() - (t0 or time.perf_counter())) * 1000), error)
 
     hit = await conn.fetchrow("SELECT model, response FROM llm_cache WHERE key=$1", key)
+    if hit and not str(hit["response"].get("text", "")).strip():       # an empty answer cached by an older version
+        await conn.execute("DELETE FROM llm_cache WHERE key=$1", key)
+        hit = None
     if hit:
         res = hit["response"]
         await log("cache", hit["model"], {}, cache_hit=True)

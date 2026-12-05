@@ -5,14 +5,18 @@ import { api, inr, waitForJob } from "@/lib/api";
 import CartelLens from "./CartelLens";
 import OneQuestion from "./OneQuestion";
 import Leveling from "./Leveling";
+import Compliance from "./Compliance";
+import VendorsFound from "./VendorsFound";
+import UploadBid from "./UploadBid";
 
 export default function PackageWorkspace({ id }: { id: string }) {
   const [pkg, setPkg] = useState<any>(null);
   const [latest, setLatest] = useState<any>({ results: {}, approvals: [] });
-  const [tab, setTab] = useState<"cartel" | "question" | "level">("cartel");
+  const [tab, setTab] = useState<"cartel" | "question" | "level" | "spec" | "vendors">("cartel");
   const [busy, setBusy] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const [showUpload, setShowUpload] = useState(false);
 
   const load = useCallback(async () => {
     const [p, l] = await Promise.all([api(`packages/${id}`), api(`packages/${id}/latest`)]);
@@ -35,26 +39,32 @@ export default function PackageWorkspace({ id }: { id: string }) {
     <div className="row between">
       <div><h1>{pkg.name}</h1><p className="sub">{pkg.bids.length} bids · need by {pkg.need_by} · estimate {inr(pkg.estimate_inr)}</p></div>
       <div className="row">
+        <button className="btn ghost" onClick={() => setShowUpload(!showUpload)}>Upload PDF</button>
         {jobId && <Link className="btn ghost" href={`/anatomy/${jobId}`}>See how agents decided →</Link>}
         <button className="btn" onClick={runChecks} disabled={!!busy}>{busy ? "Running…" : "Run checks"}</button>
       </div>
     </div>
+    {showUpload && <UploadBid packageId={id} projectId={pkg.project_id} onDone={load} onClose={() => setShowUpload(false)} />}
     {busy && <p className="callout info">{busy}</p>}
     {err && <p className="err">{err}</p>}
-    <div className="grid g4" style={{ marginBottom: 6 }}>
+    <div className="grid g4" style={{ marginBottom: 6, gridTemplateColumns: `repeat(${Math.min(Math.max(pkg.bids.length, 4), 6)}, 1fr)` }}>
       {pkg.bids.map((b: any) => (<div key={b.id} className="card"><div className="row between"><b>Bid {b.short}</b>
         <a className="note" href={`/api/proxy/documents/${b.document_id}/pdf`} target="_blank">PDF</a></div>
-        <div className="note">{b.vendor}</div><div style={{ fontSize: 20, fontWeight: 700 }}>{b.total == null ? <span className="note">{b.hidden_reason}</span> : inr(b.total)}</div></div>))}
+        <div className="note">{b.vendor}{b.pdf_meta?.read_by && <> · uploaded</>}</div><div style={{ fontSize: 20, fontWeight: 700 }}>{b.total == null ? <span className="note">{b.hidden_reason}</span> : inr(b.total)}</div></div>))}
     </div>
     <div className="tabs">
       <button className={tab === "cartel" ? "on" : ""} onClick={() => setTab("cartel")}>Cartel Lens</button>
       <button className={tab === "question" ? "on" : ""} onClick={() => setTab("question")}>One Question</button>
       <button className={tab === "level" ? "on" : ""} onClick={() => setTab("level")}>Leveling</button>
+      <button className={tab === "spec" ? "on" : ""} onClick={() => setTab("spec")}>Spec compliance</button>
+      <button className={tab === "vendors" ? "on" : ""} onClick={() => setTab("vendors")}>Vendors & track record</button>
     </div>
-    {!Object.keys(r).length && !busy && <div className="card"><p>No checks have run on this package yet.</p><button className="btn" onClick={runChecks}>Run checks</button></div>}
+    {!Object.keys(r).length && !busy && ["cartel", "question", "level"].includes(tab) && <div className="card"><p>No checks have run on this package yet.</p><button className="btn" onClick={runChecks}>Run checks</button></div>}
     {tab === "cartel" && r["auditor.cartel_lens"] && <CartelLens env={r["auditor.cartel_lens"].output} />}
     {tab === "question" && r["auditor.one_question"] && <OneQuestion env={r["auditor.one_question"].output} packageId={id}
       approvals={latest.approvals} messages={pkg.messages} onChange={load} />}
     {tab === "level" && r["auditor.bid_leveling"] && <Leveling env={r["auditor.bid_leveling"].output} />}
+    {tab === "spec" && <Compliance packageId={id} />}
+    {tab === "vendors" && <VendorsFound packageId={id} />}
   </>);
 }

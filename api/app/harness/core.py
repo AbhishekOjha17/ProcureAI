@@ -24,7 +24,7 @@ from app.db import ledger
 from app.db.pool import pool
 from app.jobs import bus
 
-Label = Literal["measured", "simulated", "synthetic", "target", "demo"]
+Label = Literal["measured", "simulated", "synthetic", "target", "demo", "sourced"]
 
 
 class Source(BaseModel):

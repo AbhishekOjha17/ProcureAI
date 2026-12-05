@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+api/secrets/
+*client_secret*.json
+gmail_client.json
 *.pem
 
 # python

@@ -306,3 +306,123 @@ CREATE TABLE IF NOT EXISTS replays (
   response jsonb NOT NULL,
   PRIMARY KEY (task, key)
 );
+
+-- =====================================================================================
+-- Phase 3 additions: web data, sandbox runs, artifacts, email ids, schedule, candidates
+-- Everything scraped or produced by scripts has an expires_at and is deleted by cleanup_loop.
+-- =====================================================================================
+CREATE TABLE IF NOT EXISTS web_pages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id uuid,
+  step_id uuid,
+  query text,
+  url text NOT NULL,
+  title text,
+  content text NOT NULL,
+  bytes integer NOT NULL DEFAULT 0,
+  fetched_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS web_pages_expires ON web_pages (expires_at);
+CREATE TABLE IF NOT EXISTS sandbox_runs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id uuid,
+  step_id uuid,
+  skill_id text,
+  backend text NOT NULL,                     -- e2b | unavailable
+  code text NOT NULL,
+  stdout text,
+  stderr text,
+  exit_code integer,
+  duration_ms integer,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS work_artifacts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id uuid,
+  step_id uuid,
+  sandbox_run_id uuid REFERENCES sandbox_runs(id) ON DELETE SET NULL,
+  kind text NOT NULL,                        -- input | output | table | chart
+  name text NOT NULL,
+  mime text NOT NULL DEFAULT 'application/json',
+  content jsonb,
+  bytes integer NOT NULL DEFAULT 0,
+  keep boolean NOT NULL DEFAULT false,       -- true = a person pinned it; cleanup skips it
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS work_artifacts_expires ON work_artifacts (expires_at) WHERE NOT keep;
+ALTER TABLE vendor_messages ADD COLUMN IF NOT EXISTS subject text;
+ALTER TABLE vendor_messages ADD COLUMN IF NOT EXISTS to_email text;
+ALTER TABLE vendor_messages ADD COLUMN IF NOT EXISTS gmail_message_id text;
+ALTER TABLE vendor_messages ADD COLUMN IF NOT EXISTS gmail_thread_id text;
+ALTER TABLE vendor_messages ADD COLUMN IF NOT EXISTS delivery text NOT NULL DEFAULT 'simulated';  -- simulated | sent | received | blocked
+CREATE UNIQUE INDEX IF NOT EXISTS vendor_messages_gmail_id ON vendor_messages (gmail_message_id) WHERE gmail_message_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS vendor_candidates (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  package_id uuid REFERENCES packages(id),
+  job_id uuid,
+  name text NOT NULL,
+  website text,
+  city text,
+  why text,
+  sources jsonb NOT NULL DEFAULT '[]',
+  found_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS schedule_activities (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id uuid NOT NULL REFERENCES projects(id),
+  code text NOT NULL,
+  name text NOT NULL,
+  duration_days integer NOT NULL,
+  depends_on text[] NOT NULL DEFAULT '{}',
+  po_id uuid REFERENCES purchase_orders(id),
+  UNIQUE (project_id, code)
+);
+
+-- phase 3b: say WHY an email was not sent
+ALTER TABLE vendor_messages ADD COLUMN IF NOT EXISTS delivery_note text;
+DELETE FROM llm_cache WHERE coalesce(response->>'text', '') = '';
+
+-- phase 4: agents that wake up on their own
+CREATE TABLE IF NOT EXISTS agent_schedules (
+  agent text NOT NULL,
+  task text NOT NULL,
+  title text NOT NULL,
+  every_minutes integer NOT NULL,
+  enabled boolean NOT NULL DEFAULT true,
+  next_run_at timestamptz NOT NULL DEFAULT now(),
+  last_run_at timestamptz,
+  last_summary text,
+  last_status text,
+  PRIMARY KEY (agent, task)
+);
+CREATE TABLE IF NOT EXISTS agent_wakeups (
+  id bigserial PRIMARY KEY,
+  agent text NOT NULL,
+  task text NOT NULL,
+  reason text NOT NULL,                      -- schedule | event | manual | restart
+  trigger text,                              -- what woke it, in words
+  at timestamptz NOT NULL DEFAULT now(),
+  job_ids uuid[] NOT NULL DEFAULT '{}',
+  summary text,
+  status text NOT NULL DEFAULT 'ok'          -- ok | idle | error
+);
+CREATE INDEX IF NOT EXISTS agent_wakeups_at ON agent_wakeups (at DESC);
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS pushed_at timestamptz;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS notified_at timestamptz;
+
+-- phase 4: lead-time history (synthetic, labelled) and Telegram links
+CREATE TABLE IF NOT EXISTS delivery_history (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  vendor_id uuid NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,
+  item_kind text NOT NULL,             -- switchgear | busduct | panel | accessory
+  promised_days int NOT NULL,
+  actual_days int NOT NULL,
+  delivered_on date NOT NULL,
+  source text NOT NULL DEFAULT 'synthetic'
+);
+CREATE TABLE IF NOT EXISTS telegram_links (chat_id bigint PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  username text, linked_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS telegram_link_codes (code text PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL);

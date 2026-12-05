@@ -8,7 +8,7 @@ export default function PackageList() {
   const [err, setErr] = useState("");
   useEffect(() => { api("packages").then(setRows).catch((e) => setErr(e.message)); }, []);
   return (<>
-    <h1>Packages</h1><p className="sub">Each package is one thing we are buying, with its bids.</p>
+    <h1>Packages</h1><p className="sub">What we are buying, with its bids</p>
     {err && <p className="err">{err}</p>}
     <div className="card"><table><thead><tr><th>Package</th><th>Stage</th><th>Need by</th><th className="num">Estimate</th><th /></tr></thead>
       <tbody>{(rows || []).map((p) => (<tr key={p.id}><td><b>{p.name}</b></td><td>{p.stage}</td><td>{p.need_by}</td><td className="num">{inr(p.estimate_inr)}</td>

@@ -23,7 +23,18 @@ from app.jobs import bus, clock
 log = logging.getLogger("countercheck.jobs")
 WORKER_ID = f"api-{os.getpid()}"
 
-APPROVAL_ACTIONS = {"send_question", "follow_up_firm", "escalate", "expedite", "alt_quote_or_switch", "equivalent_search"}
+APPROVAL_ACTIONS = {"send_question", "send_followup", "follow_up_firm", "escalate", "expedite", "alt_quote_or_switch", "equivalent_search"}
+
+def _tracker_watch(a: dict) -> list[dict]:
+    steps = []
+    if "tracker.lead_time" in core.REGISTRY:
+        steps.append({"key": "lt", "skill": "tracker.lead_time", "input": {}, "depends_on": []})
+    dep = ["lt"] if steps else []
+    steps.append({"key": "cp", "skill": "tracker.critical_items", "input": {}, "depends_on": dep})
+    steps += [{"key": f"n{i + 1}", "skill": "tracker.next_action", "input": {"po_id": po}, "depends_on": dep}
+              for i, po in enumerate(a["po_ids"])]
+    return steps
+
 
 TEMPLATES: dict[str, Any] = {
     "check_bids": lambda a: [
@@ -35,6 +46,10 @@ TEMPLATES: dict[str, Any] = {
         {"key": "s1", "skill": "auditor.one_question",
          "input": {"package_id": a["package_id"], "reply_text": a["reply_text"], "known": a.get("known", {})}, "depends_on": []},
     ],
+    "single": lambda a: [   # run one skill as a job, so it is traced and shows in Anatomy
+        {"key": "s1", "skill": a["skill"], "input": a.get("input", {}), "depends_on": []},
+    ],
+    "tracker_watch": lambda a: _tracker_watch(a),   # what Tracker runs when it wakes up
     "watch_orders": lambda a: [
         {"key": f"s{i + 1}", "skill": "tracker.next_action", "input": {"po_id": po}, "depends_on": []}
         for i, po in enumerate(a["po_ids"])
@@ -177,13 +192,26 @@ async def outbox_loop(stop: asyncio.Event) -> None:
                 rows = await c.fetch("SELECT * FROM outbox WHERE status='pending' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 5")
                 for r in rows:
                     p = r["payload"]
+                    delivery = None
                     if r["kind"] == "email" and p.get("vendor_id"):
-                        await c.execute("INSERT INTO vendor_messages (vendor_id, po_id, package_id, direction, body) VALUES ($1,$2,$3,'out',$4)",
-                                        uuid.UUID(p["vendor_id"]), uuid.UUID(p["po_id"]) if p.get("po_id") else None,
-                                        uuid.UUID(p["package_id"]) if p.get("package_id") else None, p.get("text", ""))
+                        from app.integrations import gmail
+                        to = p.get("to_email") or p.get("email") or ""
+                        res = await gmail.send_outbox_email(c, {**p, "to": to})
+                        # sent = really emailed; blocked = not on the allow-list; failed = Gmail said no; simulated = Gmail not set up
+                        delivery = {"sent": "sent", "blocked": "blocked", "error": "failed"}.get(res["status"], "simulated")
+                        if res["status"] != "sent":
+                            log.warning("email to %s not sent: %s (%s)", to, res["status"], res.get("reason"))
+                        await c.execute(
+                            """INSERT INTO vendor_messages (vendor_id, po_id, package_id, direction, body, to_email, subject, delivery,
+                                                            gmail_message_id, gmail_thread_id, delivery_note)
+                               VALUES ($1,$2,$3,'out',$4,$5,$6,$7,$8,$9,$10)""",
+                            uuid.UUID(p["vendor_id"]), uuid.UUID(p["po_id"]) if p.get("po_id") else None,
+                            uuid.UUID(p["package_id"]) if p.get("package_id") else None, p.get("text", ""),
+                            to, p.get("subject") or "Question about your offer", delivery, res.get("message_id"), res.get("thread_id"),
+                            res.get("reason"))
                     await c.execute("UPDATE outbox SET status='sent', sent_at=now(), attempts=attempts+1 WHERE id=$1", r["id"])
                     await ledger.append(c, actor_type="system", actor_id="outbox", event_type="message_sent",
-                                        subject=str(r["id"]), payload={"kind": r["kind"], "to": p.get("to")})
+                                        subject=str(r["id"]), payload={"kind": r["kind"], "to": p.get("to"), "delivery": delivery})
                     await bus.publish(None, {"type": "message_sent", "outbox_id": str(r["id"]), "to": p.get("to")})
         except Exception:  # noqa: BLE001
             log.exception("outbox loop error")

@@ -4,3 +4,4 @@ reportlab==5.1.3
 pytest==9.2.0
 pytest-asyncio==1.5.0
 ruff==0.17.6
+google-auth-oauthlib==1.5.0   # only for: python -m scripts.gmail_auth (one-time, on your laptop)

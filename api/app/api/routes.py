@@ -6,13 +6,15 @@ import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+import hashlib
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from app.auth.deps import can_approve, current_principal, login, require_admin
 from app.config import settings
-from app.db import ledger
+from app.db import budget, ledger
 from app.db.pool import pool
 from app.harness import core
 from app.jobs import bus, clock, runner
@@ -39,6 +41,20 @@ async def auth_login(body: LoginIn):
 @router.get("/auth/me")
 async def auth_me(p: core.Principal = Depends(current_principal)):
     return p.as_json()
+
+
+def _integrations() -> dict:
+    s = settings()
+    from app.integrations import gmail, sandbox, web
+    return {"groq": bool(s.groq_api_key), "gemini": bool(s.gemini_api_key), "gmail": gmail.configured(),
+            "gmail_sender": s.gmail_sender or None, "email_allow_list": len(s.allowed_recipients()),
+            "tavily": web.configured(), "e2b": sandbox.configured(), "fred": bool(s.fred_api_key)}
+
+
+@router.get("/ops/integrations")
+async def ops_integrations(p: core.Principal = Depends(current_principal)):
+    """Which outside services are switched on. Shows yes/no only, never a key."""
+    return _integrations()
 
 
 @router.get("/healthz")
@@ -110,7 +126,7 @@ async def package(package_id: uuid.UUID, p: core.Principal = Depends(current_pri
         if await _prices_hidden(c, p):
             for b in bids:
                 b["total"] = None; b["hidden_reason"] = "hidden for your role"
-        msgs = _j(await c.fetch("SELECT direction, body, hedge, at FROM vendor_messages WHERE package_id=$1 ORDER BY at", package_id))
+        msgs = _j(await c.fetch("SELECT direction, body, hedge, at, delivery, delivery_note, to_email, subject FROM vendor_messages WHERE package_id=$1 ORDER BY at", package_id))
     return {**_j([pkg])[0], "bids": bids, "messages": msgs}
 
 
@@ -204,39 +220,14 @@ class DecisionIn(BaseModel):
 async def decide(approval_id: uuid.UUID, decision: str, body: DecisionIn | None = None, p: core.Principal = Depends(current_principal)):
     if decision not in ("approve", "reject"):
         raise HTTPException(404)
+    from app.jobs.approvals import decide_approval
     async with pool().acquire() as c:
-        a = await c.fetchrow("SELECT a.*, f.skill_id, s.input step_input FROM approvals a LEFT JOIN findings f ON f.id=a.finding_id "
-                             "LEFT JOIN job_steps s ON s.id=a.step_id WHERE a.id=$1", approval_id)
-        if a is None:
+        try:
+            return await decide_approval(c, approval_id, p, decision, body.reason if body else None)
+        except LookupError:
             raise HTTPException(404)
-        if a["status"] != "pending":
-            return {"status": a["status"], "note": "already decided"}
-        if not await can_approve(p, a["skill_id"] or ""):
-            raise HTTPException(403, "you need level 3 (Run + approve) on this skill")
-        async with c.transaction():
-            if decision == "reject":
-                await c.execute("UPDATE approvals SET status='rejected', reason=$2, decided_at=now() WHERE id=$1",
-                                approval_id, body.reason if body else None)
-            else:
-                await c.execute("UPDATE approvals SET status='approved', approved_by=array_append(approved_by, $2::uuid), decided_at=now() WHERE id=$1",
-                                approval_id, uuid.UUID(p.id) if p.kind == "user" else None)
-                payload = dict(a["payload"] or {})
-                if a["action"] == "send_question":
-                    pkg = (a["step_input"] or {}).get("package_id")
-                    vendor = await c.fetchrow("SELECT id, email FROM vendors WHERE name=$1", payload.get("to"))
-                    out = {"to": payload.get("to"), "email": vendor["email"] if vendor else None, "text": payload.get("text"),
-                           "vendor_id": str(vendor["id"]) if vendor else None, "package_id": pkg, "about": payload.get("about")}
-                    await c.execute("INSERT INTO outbox (idempotency_key, kind, payload) VALUES ($1,'email',$2) ON CONFLICT (idempotency_key) DO NOTHING",
-                                    f"approval:{approval_id}", out)
-            await c.execute("UPDATE findings SET status='resolved' WHERE id=$1", a["finding_id"])
-            if a["job_id"]:
-                pending = await c.fetchval("SELECT count(*) FROM approvals WHERE job_id=$1 AND status='pending'", a["job_id"])
-                if pending == 0:
-                    await c.execute("UPDATE jobs SET status='done', updated_at=now() WHERE id=$1 AND status='waiting_human'", a["job_id"])
-            await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type=f"approval_{decision}d", subject=str(approval_id),
-                                payload={"action": a["action"]})
-    await bus.publish(a["job_id"], {"type": f"approval_{decision}d", "approval_id": str(approval_id)})
-    return {"status": "approved" if decision == "approve" else "rejected"}
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
 
 
 # ------------------------------------------------------------------ inbound vendor reply (demo: typed in by the presenter)
@@ -386,3 +377,359 @@ async def admin_set_level(role_id: uuid.UUID, skill_id: str, body: LevelIn, p: c
         await ledger.append(c, actor_type="user", actor_id=p.id, event_type="access_changed", subject=f"{role_id}:{skill_id}",
                             payload={"from": old, "to": body.level})
     return {"ok": True, "from": old, "to": body.level}
+
+
+# ------------------------------------------------------------------ uploads (bid / spec PDFs)
+async def _read_pdf(f: UploadFile) -> bytes:
+    limit = settings().max_upload_mb * 1024 * 1024
+    data = await f.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, f"file is larger than {settings().max_upload_mb} MB")
+    from app.skills.auditor.pdfextract import is_pdf
+    if not is_pdf(data):
+        raise HTTPException(415, "only PDF files are accepted")
+    return data
+
+
+async def _need_level(c, p: core.Principal, skill_id: str, level: int = 2) -> None:
+    if await core.access_level(c, p, skill_id) < level:
+        raise HTTPException(403, f"your role cannot do this ({skill_id} needs level {level})")
+
+
+@router.post("/packages/{package_id}/bids", status_code=201)
+async def upload_bid(package_id: uuid.UUID, file: UploadFile = File(...), vendor_name: str = Form(...),
+                     vendor_email: str | None = Form(None), p: core.Principal = Depends(current_principal)):
+    """Upload one vendor's bid PDF. Lines are read by format -> tables -> LLM, then matched to the package's item codes."""
+    from app.llm.router import complete
+    from app.skills.auditor.pdfextract import extract_lines
+    data = await _read_pdf(file)
+    async with pool().acquire() as c:
+        await _need_level(c, p, "auditor.bid_leveling")
+        pkg = await c.fetchrow("SELECT p.id, p.project_id, pr.org_id FROM packages p JOIN projects pr ON pr.id=p.project_id WHERE p.id=$1", package_id)
+        if pkg is None:
+            raise HTTPException(404, "package not found")
+        reference = [{"code": r["item_code"], "description": r["description"]} for r in await c.fetch(
+            "SELECT DISTINCT ON (item_code) item_code, description FROM bid_lines bl JOIN bids b ON b.id=bl.bid_id WHERE b.package_id=$1", package_id)]
+
+        async def llm(task, messages, **kw):
+            return await complete(task=task, messages=messages, conn=c, skill_id="upload.bid", **kw)
+        lines, method = await extract_lines(data, reference=reference, llm=llm)
+        if not lines:
+            raise HTTPException(422, "could not find any priced lines in this PDF")
+        try:
+            await budget.ensure_room(c, len(data))
+        except budget.StorageFull as e:
+            raise HTTPException(507, str(e))
+        async with c.transaction():
+            vendor = await c.fetchrow("SELECT id, short FROM vendors WHERE org_id=$1 AND lower(name)=lower($2)", pkg["org_id"], vendor_name.strip())
+            if vendor is None:
+                used = {r["short"] for r in await c.fetch("SELECT short FROM vendors WHERE org_id=$1", pkg["org_id"])}
+                short = next(ch for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if ch not in used)
+                vendor = await c.fetchrow("INSERT INTO vendors (org_id, name, short, email) VALUES ($1,$2,$3,$4) RETURNING id, short",
+                                          pkg["org_id"], vendor_name.strip(), short, vendor_email)
+            if await c.fetchval("SELECT 1 FROM bids WHERE package_id=$1 AND vendor_id=$2", package_id, vendor["id"]):
+                raise HTTPException(409, "this vendor already has a bid in this package")
+            doc = await c.fetchval("INSERT INTO documents (project_id, kind, filename, sha256, content, pdf_meta) VALUES ($1,'bid',$2,$3,$4,$5) RETURNING id",
+                                   pkg["project_id"], file.filename or "bid.pdf", hashlib.sha256(data).hexdigest(), data, {"read_by": method})
+            total = sum((l["qty"] or 0) * l["unit_price"] for l in lines if l["unit_price"] is not None)
+            bid = await c.fetchval("INSERT INTO bids (package_id, vendor_id, document_id, total) VALUES ($1,$2,$3,$4) RETURNING id",
+                                   package_id, vendor["id"], doc, total)
+            for i, l in enumerate(lines, start=1):
+                await c.execute("""INSERT INTO bid_lines (bid_id, line_no, item_code, description, kind, qty, unit, unit_price, status, page)
+                                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+                                bid, i, l["code"], l["description"], l.get("kind", "equipment"), l["qty"] or 1, l["unit"] or "no",
+                                l["unit_price"], "unmatched" if l.get("unmatched") else ("included" if l["unit_price"] is not None else "excluded"), l.get("page"))
+            await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="bid_uploaded", subject=str(bid),
+                                payload={"vendor": vendor_name, "lines": len(lines), "read_by": method, "sha256": hashlib.sha256(data).hexdigest()})
+        from app.agents.scheduler import trigger
+        await trigger(c, "auditor", "bid_sweep", f"new bid from {vendor_name}")
+    return {"bid_id": str(bid), "document_id": str(doc), "vendor_short": vendor["short"], "lines": len(lines), "read_by": method,
+            "matched_codes": sum(1 for l in lines if not l.get("unmatched")),
+            "unmatched": [l["description"] for l in lines if l.get("unmatched")][:10]}
+
+
+@router.post("/projects/{project_id}/spec", status_code=201)
+async def upload_spec(project_id: uuid.UUID, file: UploadFile = File(...), p: core.Principal = Depends(current_principal)):
+    from app.skills.auditor.compliance import parse_clauses
+    data = await _read_pdf(file)
+    clauses = parse_clauses(data)
+    if not clauses:
+        raise HTTPException(422, "no numbered clauses (like 3.1, 3.2) found in this PDF")
+    async with pool().acquire() as c:
+        await _need_level(c, p, "auditor.compliance")
+        if not await c.fetchval("SELECT 1 FROM projects WHERE id=$1", project_id):
+            raise HTTPException(404, "project not found")
+        try:
+            await budget.ensure_room(c, len(data))
+        except budget.StorageFull as e:
+            raise HTTPException(507, str(e))
+        doc = await c.fetchval("INSERT INTO documents (project_id, kind, filename, sha256, content) VALUES ($1,'spec',$2,$3,$4) RETURNING id",
+                               project_id, file.filename or "spec.pdf", hashlib.sha256(data).hexdigest(), data)
+        await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="spec_uploaded", subject=str(doc), payload={"clauses": len(clauses)})
+        from app.agents.scheduler import trigger
+        await trigger(c, "auditor", "bid_sweep", f"new specification ({len(clauses)} clauses)")
+    return {"document_id": str(doc), "clauses": len(clauses)}
+
+
+# ------------------------------------------------------------------ what the agents found / made
+@router.get("/packages/{package_id}/candidates")
+async def candidates(package_id: uuid.UUID, p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        return _j(await c.fetch("SELECT * FROM vendor_candidates WHERE package_id=$1 ORDER BY found_at DESC LIMIT 50", package_id))
+
+
+@router.get("/vendor-messages")
+async def vendor_messages(po_id: uuid.UUID | None = None, package_id: uuid.UUID | None = None, p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        return _j(await c.fetch(
+            """SELECT m.id, m.direction, m.subject, m.body, m.to_email, m.delivery, m.delivery_note, m.at, v.name vendor, v.short
+               FROM vendor_messages m JOIN vendors v ON v.id=m.vendor_id
+               WHERE ($1::uuid IS NULL OR m.po_id=$1) AND ($2::uuid IS NULL OR m.package_id=$2)
+               ORDER BY m.at DESC LIMIT 100""", po_id, package_id))
+
+
+@router.get("/artifacts")
+async def artifacts(job_id: uuid.UUID | None = None, p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        return _j(await c.fetch("""SELECT id, job_id, kind, name, mime, bytes, keep, created_at, expires_at FROM work_artifacts
+                                   WHERE ($1::uuid IS NULL OR job_id=$1) ORDER BY created_at DESC LIMIT 50""", job_id))
+
+
+@router.get("/artifacts/{artifact_id}")
+async def artifact(artifact_id: uuid.UUID, p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        r = await c.fetchrow("SELECT * FROM work_artifacts WHERE id=$1", artifact_id)
+    if r is None:
+        raise HTTPException(404, "artifact not found or already cleaned up")
+    return _j([r])[0]
+
+
+@router.post("/artifacts/{artifact_id}/keep")
+async def artifact_keep(artifact_id: uuid.UUID, p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        n = await c.execute("UPDATE work_artifacts SET keep=true WHERE id=$1", artifact_id)
+    return {"kept": n.endswith("1")}
+
+
+@router.get("/ops/storage")
+async def ops_storage(p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        used = await budget.db_size_mb(c)
+        counts = {t: await c.fetchval(f"SELECT count(*) FROM {t}") for t in ("web_pages", "work_artifacts", "sandbox_runs", "vendor_candidates")}
+    return {"used_mb": round(used, 1), "budget_mb": settings().storage_budget_mb, "rows": counts,
+            "ttl_hours": {"web_pages": settings().web_ttl_hours, "artifacts": settings().artifact_ttl_hours}}
+
+
+# ------------------------------------------------------------------ agents: schedules, wake-ups, run now
+AGENT_ROLE = {"conductor": "Plans jobs and recovers after restarts", "auditor": "Checks bids and specs",
+              "tracker": "Watches orders after award", "scout": "Finds vendors before bids", "herald": "Tells the right person",
+              "receiver": "Checks deliveries on arrival"}
+
+
+@router.get("/agents")
+async def agents(p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        sched = _j(await c.fetch("SELECT * FROM agent_schedules ORDER BY agent, task"))
+        stats = {r["agent"]: dict(r) for r in await c.fetch(
+            """SELECT agent, count(*) FILTER (WHERE at > now() - interval '1 day') wakeups_24h,
+                      max(at) last_wakeup FROM agent_wakeups GROUP BY agent""")}
+        working = {r["lane"]: r["n"] for r in await c.fetch(
+            """SELECT split_part(s.skill_id, '.', 1) lane, count(*) n FROM job_steps s
+               WHERE s.status IN ('ready','running') GROUP BY 1""")}
+        skills = {r["agent"]: [r["n"], r["real"]] for r in await c.fetch(
+            "SELECT agent, count(*) n, count(*) FILTER (WHERE status='real') real FROM skills GROUP BY agent")}
+    out = []
+    for a, role in AGENT_ROLE.items():
+        st = stats.get(a, {})
+        tasks = [x for x in sched if x["agent"] == a]
+        n_sk, n_real = skills.get(a) or [0, 0]
+        state = ("working" if working.get(a) else "idle" if any(x["enabled"] for x in tasks)
+                 else "not_built" if n_sk and not n_real else "on_call" if not tasks else "off")
+        out.append({"agent": a, "role": role, "tasks": tasks, "state": state,
+                    "steps_running": working.get(a, 0), "wakeups_24h": st.get("wakeups_24h", 0),
+                    "last_wakeup": st.get("last_wakeup").isoformat() if st.get("last_wakeup") else None,
+                    "skills": (skills.get(a) or [0, 0])[0], "skills_real": (skills.get(a) or [0, 0])[1]})
+    return out
+
+
+@router.get("/agents/wakeups")
+async def agent_wakeups(agent: str | None = None, limit: int = 40, p: core.Principal = Depends(current_principal)):
+    async with pool().acquire() as c:
+        return _j(await c.fetch("""SELECT * FROM agent_wakeups WHERE ($1::text IS NULL OR agent=$1) ORDER BY at DESC LIMIT $2""",
+                                agent, min(limit, 200)))
+
+
+@router.post("/agents/{agent}/{task}/run")
+async def agent_run_now(agent: str, task: str, p: core.Principal = Depends(current_principal)):
+    from app.agents.scheduler import TASKS, run_task
+    if (agent, task) not in TASKS:
+        raise HTTPException(404, "no such agent task")
+    async with pool().acquire() as c:
+        summary = await run_task(c, agent, task, "manual", f"asked by {p.name or p.id}")
+    return {"summary": summary or "nothing to do"}
+
+
+class ScheduleIn(BaseModel):
+    enabled: bool | None = None
+    every_minutes: int | None = None
+
+
+@router.put("/agents/{agent}/{task}")
+async def agent_schedule(agent: str, task: str, body: ScheduleIn, p: core.Principal = Depends(require_admin)):
+    if body.every_minutes is not None and not 1 <= body.every_minutes <= 10080:
+        raise HTTPException(422, "every_minutes must be 1..10080")
+    async with pool().acquire() as c:
+        n = await c.execute("""UPDATE agent_schedules SET enabled=coalesce($3, enabled), every_minutes=coalesce($4, every_minutes)
+                               WHERE agent=$1 AND task=$2""", agent, task, body.enabled, body.every_minutes)
+        await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="agent_schedule_changed", subject=f"{agent}.{task}",
+                            payload=body.model_dump(exclude_none=True))
+    return {"updated": n.endswith("1")}
+
+
+# ------------------------------------------------------------------ dashboard: KPIs, costs, board, activity, feed
+EVENT_WORDS = {"approval_approved": "approved", "approval_rejected": "rejected", "message_sent": "email sent",
+               "email_received": "vendor replied", "bid_uploaded": "bid uploaded", "spec_uploaded": "spec uploaded",
+               "job_created": "job started", "lead_time_forecast": "arrival forecast"}
+
+
+async def _latest_output(c, skill_id: str) -> dict:
+    r = await c.fetchval("SELECT output FROM job_steps WHERE skill_id=$1 AND status='done' ORDER BY finished_at DESC NULLS LAST LIMIT 1", skill_id)
+    return (r or {}).get("result", {}) if isinstance(r, dict) else {}
+
+
+@router.get("/dashboard")
+async def dashboard(p: core.Principal = Depends(current_principal)):
+    s = settings()
+    async with pool().acquire() as c:
+        hide_prices = await _prices_hidden(c, p)
+        pending = await c.fetchval("SELECT count(*) FROM approvals WHERE status='pending'")
+        findings = await c.fetchval("SELECT count(*) FROM findings WHERE status='open' AND needs_human")
+        at_risk = await c.fetchval("""SELECT count(*) FROM purchase_orders WHERE status='open'
+                                      AND (promised_date > need_by OR coalesce((state->>'p_late')::numeric, 0) > 0.5)""")
+        jobs7 = await c.fetchrow("""SELECT count(*) total, count(*) FILTER (WHERE principal->>'kind' <> 'user') by_agents
+                                    FROM jobs WHERE created_at > now() - interval '7 days'""")
+        wake24 = await c.fetchval("SELECT count(*) FROM agent_wakeups WHERE at > now() - interval '1 day'")
+        lev = await _latest_output(c, "auditor.bid_leveling")
+        cart = await _latest_output(c, "auditor.cartel_lens")
+        comp = await _latest_output(c, "auditor.compliance")
+        hidden = [0.0, 0.0]
+        for t in (lev.get("totals") or {}).values():
+            lo, hi = (t.get("adjusted_range") or [t.get("quoted"), t.get("quoted")])
+            hidden[0] += max(0, (lo or 0) - (t.get("quoted") or 0)); hidden[1] += max(0, (hi or 0) - (t.get("quoted") or 0))
+        llm = await c.fetchrow(
+            """SELECT count(*) calls, count(*) FILTER (WHERE cache_hit) cached, count(*) FILTER (WHERE error IS NOT NULL) errors,
+                      coalesce(sum(tokens_in),0) tin, coalesce(sum(tokens_out),0) tout,
+                      coalesce(sum(tokens_in) FILTER (WHERE model LIKE '%120b%'),0) tin120, coalesce(sum(tokens_out) FILTER (WHERE model LIKE '%120b%'),0) tout120,
+                      coalesce(sum(tokens_in) FILTER (WHERE model LIKE '%20b%' AND model NOT LIKE '%120b%'),0) tin20,
+                      coalesce(sum(tokens_out) FILTER (WHERE model LIKE '%20b%' AND model NOT LIKE '%120b%'),0) tout20
+               FROM llm_calls WHERE at > date_trunc('day', now())""")
+        if_paid = (llm["tin120"] * s.price_in_120b + llm["tout120"] * s.price_out_120b + llm["tin20"] * s.price_in_20b + llm["tout20"] * s.price_out_20b) / 1e6
+        by_provider = _j(await c.fetch("""SELECT provider, count(*) calls, coalesce(sum(tokens_in+tokens_out),0) tokens FROM llm_calls
+                                         WHERE at > now() - interval '7 days' GROUP BY provider ORDER BY 2 DESC"""))
+        sandbox = await c.fetchrow("SELECT count(*) runs, coalesce(sum(duration_ms),0) ms FROM sandbox_runs WHERE created_at > now() - interval '7 days'")
+        web = await c.fetchval("SELECT count(*) FROM web_pages")
+        # activity: steps per agent per hour, last 24 h
+        act = await c.fetch("""SELECT date_trunc('hour', started_at) h, lane, count(*) n FROM trace_spans
+                               WHERE started_at > now() - interval '24 hours' AND lane IN ('auditor','tracker','scout','herald','receiver','conductor')
+                               GROUP BY 1, 2 ORDER BY 1""")
+        # board
+        working = _j(await c.fetch(
+            """SELECT j.id, j.goal, j.status, j.principal->>'id' started_by,
+                      (SELECT split_part(skill_id,'.',1) FROM job_steps WHERE job_id=j.id ORDER BY step_key LIMIT 1) agent,
+                      (SELECT count(*) FROM job_steps WHERE job_id=j.id) steps, (SELECT count(*) FROM job_steps WHERE job_id=j.id AND status='done') done
+               FROM jobs j WHERE j.status IN ('queued','running') ORDER BY j.created_at DESC LIMIT 6"""))
+        needs = _j(await c.fetch(
+            """SELECT a.id, a.action, a.payload->>'to' "to", a.payload->>'text' text, a.amount_inr, a.created_at,
+                      split_part(coalesce(f.skill_id,''),'.',1) agent, f.skill_id
+               FROM approvals a LEFT JOIN findings f ON f.id=a.finding_id WHERE a.status='pending' ORDER BY a.created_at DESC LIMIT 6"""))
+        done = _j(await c.fetch(
+            """SELECT j.id, j.goal, j.status, j.principal->>'id' started_by, j.updated_at,
+                      (SELECT split_part(skill_id,'.',1) FROM job_steps WHERE job_id=j.id ORDER BY step_key LIMIT 1) agent,
+                      (SELECT count(*) FROM findings WHERE job_id=j.id) findings
+               FROM jobs j WHERE j.status IN ('done','waiting_human','failed') AND j.updated_at > now() - interval '1 day'
+               ORDER BY j.updated_at DESC LIMIT 8"""))
+        pkg = await c.fetchrow("SELECT id, name FROM packages ORDER BY name LIMIT 1")
+        funnel = []
+        if pkg:
+            bids = await c.fetchval("SELECT count(*) FROM bids WHERE package_id=$1", pkg["id"])
+            lines = await c.fetchval("SELECT count(*) FROM bid_lines bl JOIN bids b ON b.id=bl.bid_id WHERE b.package_id=$1", pkg["id"])
+            asked = await c.fetchval("SELECT count(*) FROM vendor_messages WHERE package_id=$1 AND direction='out'", pkg["id"])
+            answered = await c.fetchval("SELECT count(*) FROM vendor_messages WHERE package_id=$1 AND direction='in'", pkg["id"])
+            funnel = [{"stage": "Bids", "n": bids}, {"stage": "Lines read", "n": lines},
+                      {"stage": "Flags", "n": len(cart.get("flagged") or []) + len(comp.get("issues") or [])},
+                      {"stage": "Asked", "n": asked}, {"stage": "Answered", "n": answered}]
+        wk = _j(await c.fetch("SELECT 'wakeup' kind, agent, summary text, reason, at FROM agent_wakeups ORDER BY at DESC LIMIT 15"))
+        lg = await c.fetch("""SELECT event_type, actor_type, actor_id, at FROM ledger_events
+                              WHERE event_type = ANY($1::text[]) ORDER BY id DESC LIMIT 15""", list(EVENT_WORDS))
+    def who(r):
+        aid = r["actor_id"] or ""
+        if aid.startswith("agent:"):
+            return aid.split(":", 1)[1]
+        return {"user": "you", "api_key": "outside agent"}.get(r["actor_type"], "system")
+    feed = wk + [{"kind": "event", "agent": who(r),
+                  "text": EVENT_WORDS[r["event_type"]], "at": r["at"].isoformat()} for r in lg]
+    feed.sort(key=lambda x: x["at"], reverse=True)
+    hours: dict = {}
+    for r in act:
+        k = r["h"].isoformat()
+        hours.setdefault(k, {"hour": k})[r["lane"]] = r["n"]
+    return {
+        "kpis": {"waiting_on_you": pending, "findings": findings, "orders_at_risk": at_risk,
+                 "agent_started_pct": round(100 * jobs7["by_agents"] / jobs7["total"]) if jobs7["total"] else None,
+                 "jobs_7d": jobs7["total"], "wakeups_24h": wake24,
+                 "hidden_cost_inr": None if hide_prices else hidden, "cover_bid_pairs": len(cart.get("flagged") or []),
+                 "clause_gaps": len(comp.get("issues") or [])},
+        "cost": {"usd_actual": 0.0, "usd_if_paid": round(if_paid, 4), "llm_calls": llm["calls"], "cached": llm["cached"],
+                 "errors": llm["errors"], "tokens": llm["tin"] + llm["tout"],
+                 "groq_quota_pct": round(100 * (llm["tin120"] + llm["tout120"]) / s.groq_daily_token_quota, 1),
+                 "by_provider": by_provider, "sandbox_runs": sandbox["runs"], "sandbox_seconds": round(sandbox["ms"] / 1000),
+                 "web_pages_kept": web,
+                 "prices": {"gpt-oss-120b": [s.price_in_120b, s.price_out_120b], "gpt-oss-20b": [s.price_in_20b, s.price_out_20b],
+                            "source": "Groq pricing page, 1 Dec 2026"}},
+        "activity": list(hours.values()),
+        "board": {"working": working, "needs_you": needs, "done": done},
+        "funnel": {"package": pkg["name"] if pkg else None, "package_id": str(pkg["id"]) if pkg else None, "stages": funnel},
+        "feed": feed[:20],
+    }
+
+
+# ------------------------------------------------------------------ Telegram: link a chat, webhook
+@router.post("/telegram/link-code")
+async def telegram_link_code(p: core.Principal = Depends(current_principal)):
+    from app.integrations import telegram
+    if p.kind != "user":
+        raise HTTPException(403, "only people can link Telegram")
+    if not telegram.configured():
+        return {"configured": False}
+    async with pool().acquire() as c:
+        code = await telegram.new_link_code(c, uuid.UUID(p.id))
+        linked = await c.fetchval("SELECT count(*) FROM telegram_links WHERE user_id=$1", uuid.UUID(p.id))
+    name = await telegram.bot_username()
+    return {"configured": True, "code": code, "bot": name, "link": f"https://t.me/{name}?start={code}" if name else None,
+            "linked_chats": linked}
+
+
+@router.post("/telegram/webhook/{secret}")
+async def telegram_webhook(secret: str, request: Request):
+    import hmac
+    from app.agents.telegram_bot import handle_update
+    want = settings().telegram_webhook_secret
+    if not want or not hmac.compare_digest(secret, want):
+        raise HTTPException(404)
+    async with pool().acquire() as c:
+        await handle_update(c, await request.json())
+    return {"ok": True}
+
+
+@router.get("/skills/{skill_id}/latest")
+async def skill_latest(skill_id: str, p: core.Principal = Depends(current_principal)):
+    """The newest finished result of a skill (agents run these on a schedule, pages just read them)."""
+    async with pool().acquire() as c:
+        if await core.access_level(c, p, skill_id) < 1:
+            raise HTTPException(403, "your role cannot view this")
+        r = await c.fetchrow("""SELECT s.output, s.finished_at, s.job_id, j.principal->>'id' started_by FROM job_steps s JOIN jobs j ON j.id=s.job_id
+                                WHERE s.skill_id=$1 AND s.status='done' ORDER BY s.finished_at DESC NULLS LAST LIMIT 1""", skill_id)
+    if r is None:
+        return {"output": None}
+    return {"output": r["output"], "finished_at": r["finished_at"].isoformat() if r["finished_at"] else None,
+            "job_id": str(r["job_id"]), "started_by": r["started_by"]}

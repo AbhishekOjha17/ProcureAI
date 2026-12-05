@@ -177,6 +177,37 @@ def make_pdf(v: str, prices: dict[str, float | None], created: datetime) -> byte
     return out.getvalue()
 
 
+# Technical specification for the package (what Compliance checks every bid against).
+# "check" tells app/skills/auditor/compliance.py how to test the clause deterministically.
+SPEC_CLAUSES = [
+    {"id": "3.1", "text": "Main LT panel shall have a 4000A air circuit breaker incomer.", "check": {"type": "line", "code": "EQ-01"}},
+    {"id": "3.2", "text": "Busduct shall be aluminium, rated 2500A.", "check": {"type": "line", "code": "EQ-07"}},
+    {"id": "3.3", "text": "Panels shall be type-tested to IEC 61439.", "check": {"type": "mention", "terms": ["IEC 61439", "type-tested", "type tested"]}},
+    {"id": "3.4", "text": "Testing and commissioning shall be included in the supplier's scope.", "check": {"type": "line", "code": "LB-13"}},
+    {"id": "3.5", "text": "Warranty shall be at least 18 months from commissioning.", "check": {"type": "number", "pattern": "warranty[^.]*?(\\d+)\\s*months", "min": 18, "unit": "months"}},
+    {"id": "3.6", "text": "Delivery to site within 10 weeks of purchase order.", "check": {"type": "number", "pattern": "delivery:\\s*(\\d+)\\s*weeks", "max": 10, "unit": "weeks"}},
+    {"id": "3.7", "text": "Earthing shall use copper strip 50x6.", "check": {"type": "line", "code": "EQ-14"}},
+    {"id": "3.8", "text": "Spares shall be supplied as per specification.", "check": {"type": "line", "code": "EQ-18"}},
+]
+
+
+def make_spec_pdf() -> bytes:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    W, H = A4
+    y = H - 50
+    c.setFont("Helvetica-Bold", 14); c.drawString(40, y, f"Technical specification: {PACKAGE}"); y -= 20
+    c.setFont("Helvetica", 9); c.drawString(40, y, f"{PROJECT}. Section 3: LT switchgear and panels."); y -= 24
+    for cl in SPEC_CLAUSES:
+        c.setFont("Helvetica", 10); c.drawString(40, y, f"{cl['id']} {cl['text']}"); y -= 16
+    c.save()
+    reader = PdfReader(io.BytesIO(buf.getvalue()))
+    w = PdfWriter(); w.append(reader)
+    w.add_metadata({"/Author": "KDH Design Team", "/Title": f"Specification {PACKAGE}"})
+    out = io.BytesIO(); w.write(out)
+    return out.getvalue()
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     book = price_book()
@@ -189,6 +220,8 @@ def main() -> None:
         pdf = make_pdf(v, book[v], created[v])
         (OUT / f"bid_{v}.pdf").write_bytes(pdf)
         meta["vendors"][v] = {k: VENDORS[v][k] for k in ("name", "city", "phone", "email", "lead_weeks")}
+    (OUT / "spec.pdf").write_bytes(make_spec_pdf())
+    meta["spec_clauses"] = SPEC_CLAUSES
     (OUT / "tender.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print("wrote", sorted(p.name for p in OUT.iterdir()))
 

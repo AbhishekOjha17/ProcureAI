@@ -13,7 +13,7 @@ async function forward(req: Request, ctx: { params: Promise<{ path: string[] }> 
   const accept = req.headers.get("accept");
   if (accept) headers["Accept"] = accept;
   const init: RequestInit = { method: req.method, headers, cache: "no-store" };
-  if (!["GET", "HEAD"].includes(req.method)) init.body = await req.text();
+  if (!["GET", "HEAD"].includes(req.method)) init.body = await req.arrayBuffer();   // bytes, so PDF uploads stay intact
   const r = await fetch(`${API}/api/v1/${path.join("/")}${url.search}`, init).catch(() => null);
   if (!r) return new Response(JSON.stringify({ detail: "API not reachable" }), { status: 502 });
   const out = new Headers();

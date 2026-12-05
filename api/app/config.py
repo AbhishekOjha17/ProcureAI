@@ -32,6 +32,34 @@ class Settings(BaseSettings):
 
     run_background_loops: bool = True      # job loop, outbox, herald inside the API process
 
+    # --- integrations (all optional: without a key the feature reports "not configured", nothing crashes)
+    tavily_api_key: str = ""               # web search + page extraction
+    e2b_api_key: str = ""                  # cloud sandbox for agent-written scripts
+    gmail_client_id: str = ""              # Gmail API (OAuth desktop client)
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""          # written by:  python -m scripts.gmail_auth
+    gmail_sender: str = ""                 # the Gmail address that sends
+    email_allowed_to: str = ""             # comma-separated allow-list; anything else is NOT sent (simulated)
+    fred_api_key: str = ""                 # optional, public price indices
+
+    # --- Neon free-tier guard
+    storage_budget_mb: int = 400
+    max_upload_mb: int = 8
+    telegram_bot_token: str = ""
+    telegram_webhook_secret: str = ""
+    public_base_url: str = ""
+    # list prices used ONLY to show "what this would cost if paid" (USD per 1M tokens, Groq pricing page, 1 Dec 2026)
+    price_in_120b: float = 0.33
+    price_out_120b: float = 0.71
+    price_in_20b: float = 0.17
+    price_out_20b: float = 0.36
+    groq_daily_token_quota: int = 200000    # free tier, gpt-oss-120b tokens per day           # refuse new scraped/processed data above this database size
+    web_ttl_hours: int = 72                # scraped pages are deleted after this
+    artifact_ttl_hours: int = 24           # sandbox outputs are deleted after this
+
+    def allowed_recipients(self) -> set[str]:
+        return {e.strip().lower() for e in self.email_allowed_to.split(",") if e.strip()}
+
 
 @lru_cache
 def settings() -> Settings:

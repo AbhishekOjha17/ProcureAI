@@ -165,7 +165,10 @@ def pair_features(a: ParsedBid, b: ParsedBid, rfq_text: str, others: list[Parsed
         minutes = abs((a.created - b.created).total_seconds()) / 60
     else:
         minutes = 14 * 24 * 60
-    same_author = bool(a.author and b.author and a.author.strip().lower() == b.author.strip().lower())
+    # default authors that PDF tools write for everyone prove nothing
+    generic = {"", "anonymous", "unknown", "user", "admin", "administrator", "owner", "microsoft office user", "reportlab", "none"}
+    same_author = bool(a.author and b.author and a.author.strip().lower() == b.author.strip().lower()
+                       and a.author.strip().lower() not in generic)
     norm_phone = lambda p: re.sub(r"\D", "", p)[-10:]
     same_phone = bool({norm_phone(p) for p in a.phones} & {norm_phone(p) for p in b.phones})
 
@@ -190,7 +193,7 @@ def pair_features(a: ParsedBid, b: ParsedBid, rfq_text: str, others: list[Parsed
     signal_types = {
         "price_pattern": same >= 0.5 and len(common) >= 5,
         "shared_text": len(set(shared_sent)) >= 1 or len(shared_miss) >= 1,
-        "document_metadata": same_author or minutes < 60,
+        "document_metadata": same_author,
         "contact": same_phone,
     }
     evidence["signal_types_agreeing"] = [k for k, v in signal_types.items() if v]

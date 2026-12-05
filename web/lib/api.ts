@@ -27,3 +27,20 @@ export async function waitForJob(jobId: string, timeoutMs = 60000): Promise<any>
   }
   throw new Error("job is taking too long");
 }
+
+// Run one skill as a traced job (shows in Agent anatomy; proposals become approvals). Returns the step's envelope.
+export async function runSkill(skill: string, input: Record<string, unknown>): Promise<{ env: any; jobId: string }> {
+  const { job_id } = await api("jobs", { json: { template: "single", args: { skill, input } } });
+  const j = await waitForJob(job_id, 120000);
+  const step = (j.steps || [])[0];
+  if (!step?.output) throw new Error(step?.error || `the ${skill} step did not finish (${j.status})`);
+  return { env: step.output, jobId: job_id };
+}
+
+export async function upload(path: string, form: FormData): Promise<any> {
+  const r = await fetch(`/api/proxy/${path}`, { method: "POST", body: form });
+  if (r.status === 401) { window.location.href = "/login"; throw new Error("not logged in"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `upload failed (${r.status})`);
+  return data;
+}

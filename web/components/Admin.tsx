@@ -1,4 +1,5 @@
 "use client";
+import Tip from "./Tip";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
@@ -20,7 +21,7 @@ export default function Admin() {
     } catch (e: any) { setErr(e.message); }
   }
   return (<>
-    <h1>Admin</h1><p className="sub">Who may run which skill. An agent never gets more access than the person or key that started it. Click a cell to change it.</p>
+    <h1>Access <Tip t="Who may run which skill. An agent never gets more access than the person or key that started it. Click a cell to change it." /></h1><p className="sub">Role × skill</p>
     <div className="card" style={{ overflowX: "auto" }}><table><thead><tr><th>Skill</th>{d.roles.map((r: any) => <th key={r.id} style={{ textAlign: "center" }}>{r.name}</th>)}</tr></thead>
       <tbody>{d.skills.map((s: any) => (<tr key={s.id}><td><span className="mono">{s.id}</span>{s.status === "stub" && <span className="pill stub" style={{ marginLeft: 6 }}>stub</span>}</td>
         {d.roles.map((r: any) => { const l = lvl(r.id, s.id); return (<td key={r.id} style={{ textAlign: "center" }}>

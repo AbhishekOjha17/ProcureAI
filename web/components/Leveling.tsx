@@ -1,12 +1,12 @@
 "use client";
+import Tip from "./Tip";
 import { inr } from "@/lib/api";
 import Label from "./Label";
 
 export default function Leveling({ env }: { env: any }) {
   const res = env.result; const vs = Object.keys(res.vendors);
   return (<div className="card">
-    <div className="row between"><h2>Bids levelled line by line</h2><Label kind={env.meta?.label} /></div>
-    <p className="note">Excluded items get a price range from the other bidders, so totals compare like for like. Parsed from the PDFs without an LLM.</p>
+    <div className="row between"><h2>Bids levelled line by line <Tip t="Excluded items get a price range from the other bidders, so totals compare like for like. Read from the PDFs without an LLM." /></h2><Label kind={env.meta?.label} /></div>
     <table><thead><tr><th>Totals</th>{vs.map((v) => <th key={v} className="num">Bid {v}</th>)}</tr></thead><tbody>
       <tr><td>Quoted</td>{vs.map((v) => <td key={v} className="num">{inr(res.totals[v].quoted)}</td>)}</tr>
       <tr><td><b>Scope-adjusted</b></td>{vs.map((v) => { const t = res.totals[v].adjusted_range; return <td key={v} className="num"><b>{t[0] === t[1] ? inr(t[0]) : `${inr(t[0])}–${inr(t[1])}`}</b></td>; })}</tr>

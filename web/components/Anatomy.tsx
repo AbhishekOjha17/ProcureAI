@@ -2,10 +2,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { act } from "@/lib/actions";
+import { AGENTS } from "@/lib/agents";
+import Tip from "./Tip";
 
-const LANES = ["conductor", "auditor", "tracker", "model", "llm", "human"];
-const LANE_NAME: Record<string, string> = { conductor: "Conductor", auditor: "Auditor", tracker: "Tracker", model: "Trained models", llm: "LLM", human: "People" };
-const LANE_COLOR: Record<string, string> = { conductor: "#9a9aa3", auditor: "#4f7cff", tracker: "#a978ff", model: "#2fb67c", llm: "#f2a33a", human: "#ef6b4a" };
+const LANES = ["conductor", "scout", "auditor", "tracker", "receiver", "herald", "model", "llm", "human"];
+const LANE_NAME: Record<string, string> = { conductor: "Conductor", scout: "Scout", auditor: "Auditor", tracker: "Tracker", receiver: "Receiver",
+  herald: "Herald", model: "Trained models", llm: "LLM", human: "People" };
+const LANE_COLOR: Record<string, string> = { ...Object.fromEntries(Object.entries(AGENTS).map(([k, v]) => [k, v.color])), model: "#2fb67c", llm: "#f2a33a", human: "#ef6b4a" };
+// Groq list prices, USD per 1M tokens (pricing page, 1 Dec 2026). Same numbers as the backend config; nothing is billed on the free tier.
+const PRICE: Record<string, [number, number]> = { "120b": [0.33, 0.71], "20b": [0.17, 0.36] };
+const ifPaid = (calls: any[]) => calls.reduce((a, c) => { const k = /120b/.test(c.model || "") ? "120b" : /20b/.test(c.model || "") ? "20b" : null;
+  return k ? a + (c.tokens_in * PRICE[k][0] + c.tokens_out * PRICE[k][1]) / 1e6 : a; }, 0);
 
 export default function Anatomy({ jobId }: { jobId: string }) {
   const [job, setJob] = useState<any>(null);
@@ -41,12 +48,31 @@ export default function Anatomy({ jobId }: { jobId: string }) {
   const tokens = data.llm_calls.reduce((a: number, c: any) => a + (c.tokens_in || 0) + (c.tokens_out || 0), 0);
   const steps = job?.steps || [];
 
+  const who = job?.principal?.id || "";
+  const starter = who.startsWith("agent:") ? `${who.slice(6)} (on its own)` : job?.principal?.kind === "system" ? "an event" : job?.principal?.name || "a person";
+  const order: string[] = [];
+  for (const sp of [...spans].sort((a, b) => +new Date(a.started_at) - +new Date(b.started_at))) if (!order.includes(sp.lane)) order.push(sp.lane);
+  const busy: Record<string, number> = {};
+  for (const sp of spans) busy[sp.lane] = (busy[sp.lane] || 0) + Math.max(0, +new Date(sp.ended_at || sp.started_at) - +new Date(sp.started_at));
+  const busyTot = Object.values(busy).reduce((a, b) => a + b, 0) || 1;
   return (<>
     <div className="row between"><div><h1>{job?.goal || "Run"}</h1>
-      <p className="sub">{steps.length} steps · {spans.length} spans · {data.llm_calls.length} LLM calls · {tokens.toLocaleString()} tokens · {((t1 - t0) / 1000).toFixed(1)} s</p></div>
+      <p className="sub">Started by {starter}{job?.created_at ? ` · ${new Date(job.created_at).toLocaleString()}` : ""}</p></div>
       <span className={`pill ${live ? "ok" : "demo"}`}>{live ? "live" : "not live"}</span></div>
+    <div className="grid g6" style={{ marginBottom: 14 }}>
+      {[["Time", `${((t1 - t0) / 1000).toFixed(1)} s`], ["Steps", steps.length], ["Decisions", decisions.length], ["LLM calls", data.llm_calls.length],
+        ["Tokens", tokens.toLocaleString()], ["Cost", `$0 · $${ifPaid(data.llm_calls).toFixed(4)} if paid`]].map(([l, n]) => (
+        <div key={l as string} className="card kpi"><div className="l">{l}</div><div className="n" style={{ fontSize: l === "Cost" ? 15 : 22 }}>{n}</div></div>))}
+    </div>
     <div className="card" style={{ marginBottom: 14 }}>
-      <h2>Swimlanes</h2>
+      <div className="row between"><h2 style={{ margin: 0 }}>Hand-offs <Tip t="Order in which agents, models, the LLM and people took part. Bar = share of busy time." /></h2></div>
+      <div className="row" style={{ marginTop: 10, gap: 6 }}>{order.map((l, i) => (<span key={l} className="row" style={{ gap: 6 }}>
+        {i > 0 && <span className="note">→</span>}<span className="pill" style={{ background: LANE_COLOR[l] + "22", color: LANE_COLOR[l] }}>{LANE_NAME[l] || l}</span></span>))}</div>
+      <div style={{ display: "flex", height: 10, borderRadius: 9, overflow: "hidden", marginTop: 12 }}>
+        {order.map((l) => <div key={l} title={`${LANE_NAME[l] || l}: ${Math.round((100 * (busy[l] || 0)) / busyTot)}%`} style={{ width: `${(100 * (busy[l] || 0)) / busyTot}%`, background: LANE_COLOR[l] }} />)}</div>
+    </div>
+    <div className="card" style={{ marginBottom: 14 }}>
+      <h2>Swimlanes <Tip t="Each bar is one piece of work. Click it to see the decision. White outline = a decision was recorded." /></h2>
       {LANES.filter((l) => spans.some((s) => s.lane === l) || l === "human").map((lane) => (
         <div key={lane} style={{ display: "grid", gridTemplateColumns: "130px 1fr", alignItems: "center", minHeight: 34, borderBottom: "1px solid #222228" }}>
           <div style={{ color: LANE_COLOR[lane], fontWeight: 600 }}>{LANE_NAME[lane]}</div>
@@ -61,7 +87,6 @@ export default function Anatomy({ jobId }: { jobId: string }) {
               <div style={{ position: "absolute", right: 0, top: 6, fontSize: 12.5, color: LANE_COLOR.human }}>
                 ⏸ waiting for a person: {steps.filter((s: any) => s.output?.needs_human).map((s: any) => s.skill_id.split(".")[1]).join(", ")}</div>)}
           </div></div>))}
-      <p className="note">Click a bar. White outline = a decision was recorded.</p>
     </div>
     <div className="grid g2">
       <div className="card">
@@ -79,7 +104,7 @@ export default function Anatomy({ jobId }: { jobId: string }) {
             <td>{s.output?.needs_human ? <span className="pill human">needs a person</span> : s.status}</td>
             <td className="num">{s.output ? Number(s.output.confidence).toFixed(2) : "—"}</td></tr>))}</tbody></table>
         <h2 style={{ marginTop: 18 }}>LLM calls</h2>
-        {data.llm_calls.length === 0 && <p className="note">None. Every score here came from a trained model or plain maths.</p>}
+        {data.llm_calls.length === 0 && <p className="note">None: trained models and plain maths only.</p>}
         <table><tbody>{data.llm_calls.map((c: any, i: number) => (<tr key={i}><td className="mono">{c.task}</td><td>{c.provider}{c.cache_hit ? " (cache)" : ""}</td>
           <td className="num">{(c.tokens_in + c.tokens_out).toLocaleString()} tok</td><td className="num">{c.latency_ms} ms</td></tr>))}</tbody></table>
       </div>
@@ -93,6 +118,17 @@ function summary(d: any): string {
   if (d.flagged && d.pairs_checked) return `Checked ${d.pairs_checked} pairs; flagged ${d.flagged.length ? d.flagged.join(", ") : "none"}`;
   if (d.chosen === "levelled") return `Levelled all bids; ${d.exclusions} excluded item${d.exclusions === 1 ? "" : "s"} turned into price ranges`;
   if (d.chosen) return `Chose ${act(d.chosen)}${d.rule_based ? ` (rules would say ${act(d.rule_based)})` : ""}`;
+  if (d.gaps !== undefined && d.clauses !== undefined) return `${d.clauses} clauses checked; ${d.gaps} gap${d.gaps === 1 ? "" : "s"} across the bids`;
+  if (d.sent_to_llm !== undefined) return `${d.clauses} clauses × ${d.bids} bids by code; ${d.sent_to_llm} sent to the LLM`;
+  if (d.project_days !== undefined) return `Project ${d.project_days} days; most critical: ${d.most_critical ?? "none"}`;
+  if (d.critical_path) return `Critical path ${d.critical_path.join(" → ")}; ${d.risky_orders} order(s) would delay the end`;
+  if (d.likely_late !== undefined) return `${d.orders} orders forecast (${d.samples?.toLocaleString?.() ?? ""} draws each); ${d.likely_late} likely late`;
+  if (d.late_orders !== undefined) return `${d.orders} orders forecast; ${d.late_orders} likely late`;
+  if (d.red_flags !== undefined) return `${d.vendors} bidders searched; ${d.red_flags} red flag${d.red_flags === 1 ? "" : "s"}`;
+  if (d.found !== undefined) return `${d.found} vendor lead${d.found === 1 ? "" : "s"} found`;
+  if (d.options !== undefined) return `${d.options} alternative${d.options === 1 ? "" : "s"} found`;
+  if (d.exit_code !== undefined) return `Script ran on ${d.rows} rows in ${d.attempts} attempt${d.attempts === 1 ? "" : "s"} (exit ${d.exit_code})`;
+  if (d.claimed !== undefined) return `Vendor claims ${d.claimed}%; ${d.index} index moved ${d.index_pct}%`;
   return JSON.stringify(d).slice(0, 120);
 }
 
