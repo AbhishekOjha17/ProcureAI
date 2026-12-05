@@ -78,25 +78,36 @@ async def tracker_watch_orders(conn) -> tuple[str, list]:
     if not pos:
         return "No open orders", []
     jobs = [await _job(conn, "tracker", "tracker_watch", {"po_ids": [str(p["id"]) for p in pos]}, "Morning check of open orders")]
-    # pending work: orders that look late and nobody has chased in 48 h -> draft a follow-up (a person approves it)
+    # pending work: chase by follow-up priority (tracker.followup_priority writes tier and cadence into the order's state).
+    # Aggressive = every 2 days and firm; steady = every 4 days; relaxed = weekly and only once it looks late.
+    # Orders not ranked yet fall back to the old rule: looks late and not chased in 2 days. A person approves every email.
     drafted = []
     for p in pos:
         st = p["state"] or {}
         looks_late = p["promised_date"] > p["need_by"] or float(st.get("p_late", 0)) > 0.5
-        if not looks_late:
+        active = st.get("chase_active")
+        if not (looks_late if active is None else active):
             continue
+        every = int(st.get("chase_every_days", 2) or 2)
+        tone_text = str(st.get("chase_tone", "polite"))
+        tone = "firm" if tone_text.startswith("firm") else "polite"
         waiting = await conn.fetchval(
             "SELECT 1 FROM approvals WHERE status='pending' AND action='send_followup' AND payload->>'po_id'=$1", str(p["id"]))
         recent = await conn.fetchval(
-            "SELECT 1 FROM vendor_messages WHERE po_id=$1 AND direction='out' AND at > now() - interval '48 hours'", p["id"])
+            "SELECT 1 FROM vendor_messages WHERE po_id=$1 AND direction='out' AND at > now() - make_interval(days => $2)", p["id"], every)
         if waiting or recent:
             continue
-        jobs.append(await _job(conn, "tracker", "single", {"skill": "tracker.followups", "input": {"po_id": str(p["id"]), "tone": "polite"}},
+        jobs.append(await _job(conn, "tracker", "single", {"skill": "tracker.followups", "input": {"po_id": str(p["id"]), "tone": tone}},
                                f"Chase {p['item']}"))
         drafted.append(p["item"])
         from html import escape
+        tier = st.get("tier")
         late = (p["promised_date"] - p["need_by"]).days + float(st.get("belief_slip", 0))
-        await say(conn, "tracker", f"{escape(p['item'])} looks about {max(1, round(late))} days late. I drafted a chase email; the approval card follows.",
+        head = (f"{escape(p['item'])} looks about {max(1, round(late))} days late." if looks_late
+                else f"{escape(p['item'])} is a long-lead item and its window to chase has opened.")
+        prio = f" Follow-up priority: {tier}, every {every} days." if tier else ""
+        extra = " Two chases have gone unanswered: worth a phone call." if "person" in tone_text else ""
+        await say(conn, "tracker", f"{head}{prio} I drafted a {tone} chase email; the approval card follows.{extra}",
                   roles=["Procurement manager"])
     s = f"Checked {len(pos)} order(s)"
     if drafted:

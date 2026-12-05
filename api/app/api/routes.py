@@ -400,53 +400,16 @@ async def _need_level(c, p: core.Principal, skill_id: str, level: int = 2) -> No
 @router.post("/packages/{package_id}/bids", status_code=201)
 async def upload_bid(package_id: uuid.UUID, file: UploadFile = File(...), vendor_name: str = Form(...),
                      vendor_email: str | None = Form(None), p: core.Principal = Depends(current_principal)):
-    """Upload one vendor's bid PDF. Lines are read by format -> tables -> LLM, then matched to the package's item codes."""
-    from app.llm.router import complete
-    from app.skills.auditor.pdfextract import extract_lines
+    """Upload one vendor's bid PDF. Lines are read by format -> tables -> LLM -> vision, then matched to the package's item codes."""
+    from app.integrations.bid_intake import IntakeError, ingest_bid
     data = await _read_pdf(file)
     async with pool().acquire() as c:
         await _need_level(c, p, "auditor.bid_leveling")
-        pkg = await c.fetchrow("SELECT p.id, p.project_id, pr.org_id FROM packages p JOIN projects pr ON pr.id=p.project_id WHERE p.id=$1", package_id)
-        if pkg is None:
-            raise HTTPException(404, "package not found")
-        reference = [{"code": r["item_code"], "description": r["description"]} for r in await c.fetch(
-            "SELECT DISTINCT ON (item_code) item_code, description FROM bid_lines bl JOIN bids b ON b.id=bl.bid_id WHERE b.package_id=$1", package_id)]
-
-        async def llm(task, messages, **kw):
-            return await complete(task=task, messages=messages, conn=c, skill_id="upload.bid", **kw)
-        lines, method = await extract_lines(data, reference=reference, llm=llm)
-        if not lines:
-            raise HTTPException(422, "could not find any priced lines in this PDF")
         try:
-            await budget.ensure_room(c, len(data))
-        except budget.StorageFull as e:
-            raise HTTPException(507, str(e))
-        async with c.transaction():
-            vendor = await c.fetchrow("SELECT id, short FROM vendors WHERE org_id=$1 AND lower(name)=lower($2)", pkg["org_id"], vendor_name.strip())
-            if vendor is None:
-                used = {r["short"] for r in await c.fetch("SELECT short FROM vendors WHERE org_id=$1", pkg["org_id"])}
-                short = next(ch for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if ch not in used)
-                vendor = await c.fetchrow("INSERT INTO vendors (org_id, name, short, email) VALUES ($1,$2,$3,$4) RETURNING id, short",
-                                          pkg["org_id"], vendor_name.strip(), short, vendor_email)
-            if await c.fetchval("SELECT 1 FROM bids WHERE package_id=$1 AND vendor_id=$2", package_id, vendor["id"]):
-                raise HTTPException(409, "this vendor already has a bid in this package")
-            doc = await c.fetchval("INSERT INTO documents (project_id, kind, filename, sha256, content, pdf_meta) VALUES ($1,'bid',$2,$3,$4,$5) RETURNING id",
-                                   pkg["project_id"], file.filename or "bid.pdf", hashlib.sha256(data).hexdigest(), data, {"read_by": method})
-            total = sum((l["qty"] or 0) * l["unit_price"] for l in lines if l["unit_price"] is not None)
-            bid = await c.fetchval("INSERT INTO bids (package_id, vendor_id, document_id, total) VALUES ($1,$2,$3,$4) RETURNING id",
-                                   package_id, vendor["id"], doc, total)
-            for i, l in enumerate(lines, start=1):
-                await c.execute("""INSERT INTO bid_lines (bid_id, line_no, item_code, description, kind, qty, unit, unit_price, status, page)
-                                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
-                                bid, i, l["code"], l["description"], l.get("kind", "equipment"), l["qty"] or 1, l["unit"] or "no",
-                                l["unit_price"], "unmatched" if l.get("unmatched") else ("included" if l["unit_price"] is not None else "excluded"), l.get("page"))
-            await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="bid_uploaded", subject=str(bid),
-                                payload={"vendor": vendor_name, "lines": len(lines), "read_by": method, "sha256": hashlib.sha256(data).hexdigest()})
-        from app.agents.scheduler import trigger
-        await trigger(c, "auditor", "bid_sweep", f"new bid from {vendor_name}")
-    return {"bid_id": str(bid), "document_id": str(doc), "vendor_short": vendor["short"], "lines": len(lines), "read_by": method,
-            "matched_codes": sum(1 for l in lines if not l.get("unmatched")),
-            "unmatched": [l["description"] for l in lines if l.get("unmatched")][:10]}
+            return await ingest_bid(c, package_id, data, file.filename or "bid.pdf", vendor_name, vendor_email,
+                                    actor_type=p.kind, actor_id=p.id, source="upload")
+        except IntakeError as e:
+            raise HTTPException(e.status, str(e))
 
 
 @router.post("/projects/{project_id}/spec", status_code=201)
@@ -588,7 +551,7 @@ async def agent_schedule(agent: str, task: str, body: ScheduleIn, p: core.Princi
 
 
 # ------------------------------------------------------------------ dashboard: KPIs, costs, board, activity, feed
-EVENT_WORDS = {"approval_approved": "approved", "approval_rejected": "rejected", "message_sent": "email sent",
+EVENT_WORDS = {"approval_approved": "approved", "approval_rejected": "rejected", "bid_received_email": "bid arrived by email", "message_sent": "email sent",
                "email_received": "vendor replied", "bid_uploaded": "bid uploaded", "spec_uploaded": "spec uploaded",
                "job_created": "job started", "lead_time_forecast": "arrival forecast"}
 

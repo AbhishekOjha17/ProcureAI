@@ -471,3 +471,15 @@ CREATE TABLE IF NOT EXISTS record_links (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (org_id, kind_a, id_a, kind_b, id_b)
 );
+
+-- Bids that arrive by email: each Gmail message is handled once (status: new, ingested, duplicate, unreadable, no_package, error)
+CREATE TABLE IF NOT EXISTS email_intake (
+  gmail_message_id text PRIMARY KEY,
+  from_email text,
+  subject text,
+  package_id uuid,
+  bid_id uuid,
+  status text NOT NULL DEFAULT 'new',
+  note text,
+  at timestamptz NOT NULL DEFAULT now()
+);

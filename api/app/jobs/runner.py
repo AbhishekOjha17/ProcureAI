@@ -31,6 +31,8 @@ def _tracker_watch(a: dict) -> list[dict]:
         steps.append({"key": "lt", "skill": "tracker.lead_time", "input": {}, "depends_on": []})
     dep = ["lt"] if steps else []
     steps.append({"key": "cp", "skill": "tracker.critical_items", "input": {}, "depends_on": dep})
+    if "tracker.followup_priority" in core.REGISTRY:   # rank who to chase hardest; Tracker applies the cadence
+        steps.append({"key": "fp", "skill": "tracker.followup_priority", "input": {}, "depends_on": ["cp"]})
     if "records.link" in core.REGISTRY:   # re-link GRNs, invoices and emails to each order on every wake-up
         steps.append({"key": "rl", "skill": "records.link", "input": {}, "depends_on": []})
     steps += [{"key": f"n{i + 1}", "skill": "tracker.next_action", "input": {"po_id": po}, "depends_on": dep}

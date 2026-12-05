@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pause, Play, RotateCcw } from "lucide-react";
 import { api } from "@/lib/api";
 import { act } from "@/lib/actions";
 import { AGENTS } from "@/lib/agents";
@@ -20,6 +21,10 @@ export default function Anatomy({ jobId }: { jobId: string }) {
   const [data, setData] = useState<any>({ spans: [], llm_calls: [] });
   const [sel, setSel] = useState<any>(null);
   const [live, setLive] = useState(false);
+  // replay: a cursor (seconds from the start) that plays the run back like a video; null = show everything
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
 
   const load = useCallback(async () => {
     const [j, s] = await Promise.all([api(`jobs/${jobId}`), api(`jobs/${jobId}/spans`)]);
@@ -43,6 +48,19 @@ export default function Anatomy({ jobId }: { jobId: string }) {
     const s = spans.map((x) => +new Date(x.started_at)); const e = spans.map((x) => +new Date(x.ended_at || x.started_at));
     return { t0: Math.min(...s), t1: Math.max(...e, Math.min(...s) + 1) };
   }, [spans]);
+  useEffect(() => {
+    if (!playing) return;
+    const T = Math.max((t1 - t0) / 1000, 0.001);
+    let last = performance.now(), raf = 0;
+    const tick = (now: number) => {
+      const dt = ((now - last) / 1000) * speed; last = now;
+      setCursor((c) => Math.min((c ?? 0) + dt, T));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, speed, t0, t1]);
+  useEffect(() => { if (playing && cursor != null && cursor >= (t1 - t0) / 1000) setPlaying(false); }, [cursor, playing, t0, t1]);
   const X = (d: string) => ((+new Date(d) - t0) / (t1 - t0)) * 100;
 
   if (!job) return <p className="note">Loading…</p>;
@@ -58,6 +76,9 @@ export default function Anatomy({ jobId }: { jobId: string }) {
   for (const sp of spans) busy[sp.lane] = (busy[sp.lane] || 0) + Math.max(0, +new Date(sp.ended_at || sp.started_at) - +new Date(sp.started_at));
   const busyTot = Object.values(busy).reduce((a, b) => a + b, 0) || 1;
   const total = Math.max((t1 - t0) / 1000, 0.001);
+  const cut = cursor == null ? null : t0 + cursor * 1000;
+  const shown = cut == null ? decisions : decisions.filter((x) => +new Date(x.ended_at || x.started_at) <= cut);
+  const nowSpan = cut == null ? null : [...spans].filter((x) => +new Date(x.started_at) <= cut).sort((a, b) => +new Date(b.started_at) - +new Date(a.started_at))[0];
   const stepS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((v) => total / v <= 6) || 600;
   const ticks = Array.from({ length: Math.floor(total / stepS) + 1 }, (_, i) => i * stepS).filter((t) => t <= total);
   return (<>
@@ -80,8 +101,25 @@ export default function Anatomy({ jobId }: { jobId: string }) {
         {order.map((l) => <div key={l} title={`${LANE_NAME[l] || l}: ${Math.round((100 * (busy[l] || 0)) / busyTot)}%`} style={{ width: `${(100 * (busy[l] || 0)) / busyTot}%`, background: LANE_COLOR[l] }} />)}</div>
     </div>
     <div className="card dark mb">
-      <div className="row between" style={{ marginBottom: 6 }}><h2 style={{ margin: 0 }}>Swimlanes <Tip t="Each bar is one piece of work. Hover for its name and time, click to see the decision. A white outline means a decision was recorded." /></h2>
-        <span className="note">{spans.length} pieces of work</span></div>
+      <div className="row between" style={{ marginBottom: 10 }}><h2 style={{ margin: 0 }}>Swimlanes <Tip t="Each bar is one piece of work. Hover for its name and time, click to see the decision. A white outline means a decision was recorded. Replay plays the run back in time." /></h2>
+        <div className="row" style={{ gap: 8 }}>
+          <button type="button" className="btn small light" onClick={() => { if (cursor == null || cursor >= total) setCursor(0); setPlaying(!playing || cursor == null || cursor >= total); }}>
+            {playing ? <Pause size={13} /> : <Play size={13} />}{playing ? "Pause" : cursor == null || cursor >= total ? "Replay" : "Play"}</button>
+          {cursor != null && <button type="button" className="btn small" style={{ background: "transparent", borderColor: "#3a3d44" }} onClick={() => { setPlaying(false); setCursor(null); }}><RotateCcw size={13} />Show all</button>}
+          <select aria-label="Replay speed" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} style={{ width: "auto", padding: "4px 8px", fontSize: 12.5, background: "var(--dark-2)", color: "#fff", borderColor: "var(--dark-line)" }}>
+            {[0.5, 1, 2, 5, 20].map((v) => <option key={v} value={v}>{v}×</option>)}</select>
+        </div></div>
+      <div style={{ display: "grid", gridTemplateColumns: "150px 1fr", alignItems: "center", gap: 0, marginBottom: 8 }}>
+        <span className="mono" style={{ color: cursor == null ? "var(--dark-muted)" : "#fff", fontSize: 13 }}>{cursor == null ? `${spans.length} pieces` : `+${fmtS(cursor)}`}</span>
+        <input type="range" aria-label="Replay position" min={0} max={total} step={total / 400} value={cursor ?? total}
+          onChange={(e) => { setPlaying(false); setCursor(Number(e.target.value)); }} style={{ width: "100%", padding: 0, border: 0, accentColor: "#fff", background: "transparent" }} />
+      </div>
+      {nowSpan && (<div className="row" style={{ gap: 10, margin: "0 0 10px 150px", fontSize: 13, flexWrap: "nowrap", minHeight: 22 }}>
+        <span style={{ width: 8, height: 8, borderRadius: 9, background: LANE_COLOR[nowSpan.lane], flex: "none" }} />
+        <b style={{ color: LANE_COLOR[nowSpan.lane], whiteSpace: "nowrap" }}>{LANE_NAME[nowSpan.lane]}</b>
+        <span className="mono" style={{ color: "#c7cad1", whiteSpace: "nowrap" }}>{nowSpan.name}</span>
+        {nowSpan.decision && +new Date(nowSpan.ended_at || nowSpan.started_at) <= cut! && <span style={{ color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{summary(nowSpan.decision)}</span>}
+      </div>)}
       <div style={{ display: "grid", gridTemplateColumns: "150px 1fr", marginBottom: 4 }}><span />
         <div style={{ position: "relative", height: 20 }}>{ticks.map((t) => (<span key={t} className="mono" style={{ position: "absolute", left: `${(100 * t) / total}%`, transform: t === 0 ? "none" : "translateX(-50%)", fontSize: 11, color: "var(--dark-muted)" }}>{fmtS(t)}</span>))}</div></div>
       {LANES.filter((l) => spans.some((s) => s.lane === l) || l === "human").map((lane) => { const mine = spans.filter((s) => s.lane === lane);
@@ -89,15 +127,17 @@ export default function Anatomy({ jobId }: { jobId: string }) {
           <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}><span style={{ width: 9, height: 9, borderRadius: 3, background: LANE_COLOR[lane], flex: "none" }} /><span style={{ fontWeight: 600 }}>{LANE_NAME[lane]}</span>
             {mine.length > 0 && <span className="mono" style={{ color: "var(--dark-muted)", fontSize: 11.5 }}>{mine.length}</span>}</div>
           <div style={{ position: "relative", height: 34, backgroundImage: `repeating-linear-gradient(to right, var(--dark-line) 0 1px, transparent 1px ${(100 * stepS) / total}%)` }}>
-            {mine.map((sp) => {
-              const left = X(sp.started_at); const w = Math.max(X(sp.ended_at || sp.started_at) - left, 0.6);
+            {cut != null && <div style={{ position: "absolute", left: `${(100 * cursor!) / total}%`, top: 0, bottom: 0, width: 2, background: "#fff", zIndex: 2 }} />}
+            {mine.filter((sp) => cut == null || +new Date(sp.started_at) <= cut).map((sp) => {
+              const endIso = cut != null && +new Date(sp.ended_at || sp.started_at) > cut ? new Date(cut).toISOString() : (sp.ended_at || sp.started_at);
+              const left = X(sp.started_at); const w = Math.max(X(endIso) - left, 0.6);
               const dur = (+new Date(sp.ended_at || sp.started_at) - +new Date(sp.started_at)) / 1000;
               return <button key={sp.span_id} type="button" onClick={() => setSel(sp)} title={`${sp.name}\n${fmtS((+new Date(sp.started_at) - t0) / 1000)} to ${fmtS((+new Date(sp.ended_at || sp.started_at) - t0) / 1000)} (${dur.toFixed(2)} s)`}
                 style={{ position: "absolute", left: `${left}%`, width: `${w}%`, top: 7, height: 20, borderRadius: 5, cursor: "pointer", border: 0, padding: "0 6px", overflow: "hidden",
                   background: LANE_COLOR[lane], opacity: sel && sel.span_id !== sp.span_id ? 0.45 : 0.95, outline: sp.decision ? "2px solid #fff" : "none", outlineOffset: -1,
                   color: "#111216", fontSize: 11, fontWeight: 600, textAlign: "left", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{w > 9 ? sp.name.split(".").pop() : ""}</button>;
             })}
-            {lane === "human" && steps.some((x: any) => x.output?.needs_human) && (
+            {lane === "human" && (cursor == null || cursor >= total) && steps.some((x: any) => x.output?.needs_human) && (
               <div style={{ position: "absolute", right: 0, top: 9, fontSize: 12.5, color: LANE_COLOR.human }}>
                 Waiting for a person: {steps.filter((x: any) => x.output?.needs_human).map((x: any) => x.skill_id.split(".")[1]).join(", ")}</div>)}
           </div></div>); })}
@@ -106,8 +146,8 @@ export default function Anatomy({ jobId }: { jobId: string }) {
       <div className="card">
         <div className="row between" style={{ marginBottom: 6 }}><h2 style={{ margin: 0 }}>{sel ? sel.name : "Who decided what"}</h2>
           {sel && <button className="btn ghost small" onClick={() => setSel(null)}>All decisions</button>}</div>
-        {sel ? <Decision span={sel} /> : decisions.length === 0 ? <p className="note">No decisions recorded in this run.</p> : (
-          <ol className="timeline" style={{ marginTop: 10 }}>{decisions.map((sp) => (<li key={sp.span_id} onClick={() => setSel(sp)} style={{ cursor: "pointer", gridTemplateColumns: "56px 22px minmax(0, 1fr)" }}>
+        {sel ? <Decision span={sel} /> : shown.length === 0 ? <p className="note">{cut != null ? "No decisions yet at this point of the replay." : "No decisions recorded in this run."}</p> : (
+          <ol className="timeline" style={{ marginTop: 10 }}>{shown.map((sp) => (<li key={sp.span_id} onClick={() => setSel(sp)} style={{ cursor: "pointer", gridTemplateColumns: "56px 22px minmax(0, 1fr)" }}>
             <time style={{ fontSize: 12.5, color: "var(--muted)" }}>+{fmtS((+new Date(sp.started_at) - t0) / 1000)}</time><span className="spine" aria-hidden="true" />
             <span><span style={{ color: LANE_COLOR[sp.lane], fontWeight: 600 }}>{LANE_NAME[sp.lane]}</span> <span className="mono" style={{ marginLeft: 6, color: "var(--muted)" }}>{sp.name}</span>
               <span className="why" style={{ color: "var(--ink)", fontSize: 13.5 }}>{summary(sp.decision)}</span></span></li>))}</ol>)}

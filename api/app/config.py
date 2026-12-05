@@ -16,6 +16,7 @@ class Settings(BaseSettings):
 
     database_url: str = ""                 # Neon DIRECT connection string
     db_pool_max: int = 10
+    bid_inbox: bool = True           # read bid PDFs that arrive by email (subject has bid/quotation/offer, or label "Bids")
     auto_migrate: bool = True        # apply schema.sql at start-up (safe to re-run)
 
     groq_api_key: str = ""

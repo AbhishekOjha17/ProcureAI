@@ -26,7 +26,7 @@ from app.skills.auditor import bidparse
 from app.skills.load_all import REGISTRY
 
 DEMO = Path(__file__).parent / "demo"
-TABLES = ["telegram_link_codes", "delivery_history", "agent_wakeups", "schedule_activities", "vendor_candidates", "work_artifacts", "sandbox_runs", "web_pages", "api_key_usage", "llm_calls", "llm_cache", "trace_spans", "ledger_events", "notifications", "outbox", "approvals",
+TABLES = ["email_intake", "telegram_link_codes", "delivery_history", "agent_wakeups", "schedule_activities", "vendor_candidates", "work_artifacts", "sandbox_runs", "web_pages", "api_key_usage", "llm_calls", "llm_cache", "trace_spans", "ledger_events", "notifications", "outbox", "approvals",
           "findings", "job_steps", "jobs", "vendor_messages", "purchase_orders", "bid_lines", "bids", "doc_chunks",
           "documents", "packages", "project_members", "projects", "vendors", "api_keys", "role_data_scopes",
           "role_skill_access", "skills", "users", "roles", "orgs"]

@@ -4,6 +4,7 @@ import { api, inr, waitForJob } from "@/lib/api";
 import Label from "./Label";
 import { act } from "@/lib/actions";
 import { CriticalPath, LeadTimes, OrderPanel } from "./OrderTools";
+import FollowupPriority from "./FollowupPriority";
 
 const POLICY: Record<string, string> = { ppo: "PPO (ours)", rule_based: "Rules", always_wait: "Always wait", a2c: "A2C" };
 
@@ -36,6 +37,8 @@ export default function Orders() {
       <div className="sub" style={{ margin: 0 }}>Tracker's pick for each order, next to the rule-based pick{job?.updated_at ? `. Updated ${new Date(job.updated_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}.</div></div>
       <button className="btn" onClick={run} disabled={busy}>{busy ? "Thinking…" : "Pick again"}</button></div>
     {err && <p className="err">{err}</p>}
+
+    <FollowupPriority />
 
     <div className="card mb">
       <table>

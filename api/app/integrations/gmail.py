@@ -226,6 +226,137 @@ async def poll_replies_once(conn) -> int:
     return inserted
 
 
+# ---------------------------------------------------------------- bids that arrive by email
+BID_WORDS = "subject:bid OR subject:bids OR subject:quotation OR subject:quote OR subject:offer OR subject:proposal OR subject:tender OR label:bids"
+
+
+def _pdf_parts(part: dict, out: list | None = None) -> list[dict]:
+    out = [] if out is None else out
+    name = part.get("filename") or ""
+    body = part.get("body") or {}
+    if name.lower().endswith(".pdf") and (body.get("attachmentId") or body.get("data")):
+        out.append({"filename": name, "attachment_id": body.get("attachmentId"), "data": body.get("data")})
+    for sub in part.get("parts") or []:
+        _pdf_parts(sub, out)
+    return out
+
+
+async def list_bid_emails(max_results: int = 10) -> list[dict]:
+    """Inbox messages from the last 3 days that carry a PDF and look like a bid (subject words or a 'Bids' label)."""
+    token = await _access_token()
+    q = f"in:inbox has:attachment filename:pdf newer_than:3d ({BID_WORDS})"
+    out = []
+    async with _client() as c:
+        r = await c.get(f"{API}/messages", params={"q": q, "maxResults": max_results}, headers={"Authorization": f"Bearer {token}"})
+        if r.status_code != 200:
+            log.warning("bid inbox search failed (HTTP %s)", r.status_code)
+            return []
+        for ref in r.json().get("messages", []) or []:
+            m = await c.get(f"{API}/messages/{ref['id']}", params={"format": "full"}, headers={"Authorization": f"Bearer {token}"})
+            if m.status_code != 200:
+                continue
+            m = m.json()
+            out.append({"message_id": m["id"], "thread_id": m.get("threadId"), "from": _header(m, "From"),
+                        "subject": _header(m, "Subject"), "text": _plain_part(m.get("payload", {})) or m.get("snippet", ""),
+                        "pdfs": _pdf_parts(m.get("payload", {}))})
+    return out
+
+
+async def attachment_bytes(message_id: str, pdf: dict) -> bytes:
+    if pdf.get("data"):
+        return base64.urlsafe_b64decode(pdf["data"] + "=" * (-len(pdf["data"]) % 4))
+    token = await _access_token()
+    async with _client() as c:
+        r = await c.get(f"{API}/messages/{message_id}/attachments/{pdf['attachment_id']}", headers={"Authorization": f"Bearer {token}"})
+        r.raise_for_status()
+        d = r.json()["data"]
+    return base64.urlsafe_b64decode(d + "=" * (-len(d) % 4))
+
+
+def pick_package(packages: list[dict], text: str) -> dict | None:
+    """The package the email talks about: best fuzzy match of its name in subject + body; the only package if there is one."""
+    from rapidfuzz import fuzz
+    best, score = None, 0
+    for p in packages:
+        sc = fuzz.partial_ratio(p["name"].lower(), text.lower())
+        if sc > score:
+            best, score = p, sc
+    if score >= 75:
+        return best
+    return packages[0] if len(packages) == 1 else None
+
+
+def vendor_from_email(sender: str, text: str, known: dict[str, str], me: str) -> tuple[str, str | None]:
+    """(vendor name, vendor email). A 'Vendor: X' / 'Company: X' line wins, then a known vendor email, then the display name,
+    then the email domain. Our own address is never stored as a vendor email (same-mailbox tests)."""
+    name, addr = parseaddr(sender)
+    addr = addr.lower()
+    m = re.search(r"^\s*(?:vendor|company|bidder|supplier)\s*(?:name)?\s*[:\-]\s*(.{2,80}?)\s*$", text or "", re.I | re.M)
+    email = None if addr == me else (addr or None)
+    if m:
+        return m.group(1).strip(), email
+    if addr in known:
+        return known[addr], email
+    if name and addr != me:
+        return name.strip().strip('"'), email
+    dom = addr.split("@")[-1].split(".")[0] if "@" in addr else "unknown"
+    return dom.replace("-", " ").title(), email
+
+
+async def poll_bids_once(conn) -> int:
+    """New bid emails -> bid intake -> Auditor wakes -> Telegram says so. Each Gmail message is handled once."""
+    from app.agents.scheduler import say
+    from app.integrations.bid_intake import IntakeError, ingest_bid
+    s = settings()
+    me = s.gmail_sender.strip().lower()
+    ours = {r["gmail_message_id"] for r in await conn.fetch(
+        "SELECT gmail_message_id FROM vendor_messages WHERE direction='out' AND gmail_message_id IS NOT NULL")}
+    done = {r["gmail_message_id"] for r in await conn.fetch("SELECT gmail_message_id FROM email_intake")}
+    msgs = [m for m in await list_bid_emails() if m["message_id"] not in ours and m["message_id"] not in done and m["pdfs"]]
+    if not msgs:
+        return 0
+    packages = [dict(r) for r in await conn.fetch("SELECT id, name FROM packages ORDER BY name")]
+    known = {r["email"].lower(): r["name"] for r in await conn.fetch("SELECT email, name FROM vendors WHERE email IS NOT NULL")}
+    handled = 0
+    for m in msgs:
+        claimed = await conn.fetchval("""INSERT INTO email_intake (gmail_message_id, from_email, subject) VALUES ($1,$2,$3)
+                                         ON CONFLICT DO NOTHING RETURNING gmail_message_id""", m["message_id"], m["from"][:200], m["subject"][:300])
+        if claimed is None:
+            continue
+        handled += 1
+        vendor, vemail = vendor_from_email(m["from"], m["text"], known, me)
+        pkg = pick_package(packages, f"{m['subject']}\n{m['text']}")
+        if pkg is None:
+            await conn.execute("UPDATE email_intake SET status='no_package', note=$2 WHERE gmail_message_id=$1", m["message_id"],
+                               "could not tell which package")
+            await say(conn, "herald", f"📩 A bid email from {vendor} arrived (\"{m['subject'][:80]}\"), but I couldn't tell which "
+                                      "package it is for. Upload it from the package page.")
+            continue
+        try:
+            data = await attachment_bytes(m["message_id"], m["pdfs"][0])
+            if data[:5] != b"%PDF-" or len(data) > 8 * 1024 * 1024:
+                raise IntakeError(422, "the attachment is not a PDF under 8 MB")
+            res = await ingest_bid(conn, pkg["id"], data, m["pdfs"][0]["filename"], vendor, vemail,
+                                   actor_type="system", actor_id="gmail", source="email")
+            await conn.execute("UPDATE email_intake SET status='ingested', package_id=$2, bid_id=$3 WHERE gmail_message_id=$1",
+                               m["message_id"], pkg["id"], uuid.UUID(res["bid_id"]))
+            from app.db import ledger
+            await ledger.append(conn, actor_type="system", actor_id="gmail", event_type="bid_received_email", subject=res["bid_id"],
+                                payload={"vendor": vendor, "package": pkg["name"], "gmail_message_id": m["message_id"]})
+            how = {"format": "our format", "table": "its tables", "llm": "the LLM", "vision": "Gemini vision (please check)"}.get(res["read_by"], res["read_by"])
+            await say(conn, "auditor", f"📩 New bid by email: {vendor} (bid {res['vendor_short']}) for {pkg['name']}. "
+                                       f"{res['lines']} lines read with {how}. Checking it against the others now.")
+        except IntakeError as e:
+            status = "duplicate" if e.status == 409 else "unreadable"
+            await conn.execute("UPDATE email_intake SET status=$2, package_id=$3, note=$4 WHERE gmail_message_id=$1",
+                               m["message_id"], status, pkg["id"], str(e))
+            await say(conn, "herald", f"📩 Bid email from {vendor} for {pkg['name']} was not added: {e}.")
+        except Exception as e:  # noqa: BLE001
+            log.exception("bid intake failed")
+            await conn.execute("UPDATE email_intake SET status='error', note=$2 WHERE gmail_message_id=$1", m["message_id"], type(e).__name__)
+    return handled
+
+
 async def gmail_poll_loop(stop: asyncio.Event) -> None:
     from app.db.pool import pool
 
@@ -236,6 +367,10 @@ async def gmail_poll_loop(stop: asyncio.Event) -> None:
                     n = await poll_replies_once(c)
                     if n:
                         log.info("gmail: %d new repl%s", n, "y" if n == 1 else "ies")
+                    if settings().bid_inbox:
+                        b = await poll_bids_once(c)
+                        if b:
+                            log.info("gmail: %d bid email%s handled", b, "" if b == 1 else "s")
             except Exception as e:  # noqa: BLE001
                 log.error("gmail poll error: %s", type(e).__name__)
         try:

@@ -181,7 +181,7 @@ def align_codes(lines: list[dict], reference: list[dict]) -> list[dict]:
 
 
 async def extract_lines(pdf_bytes: bytes, *, reference: list[dict], llm=None) -> tuple[list[dict], str]:
-    """Returns (lines, method) where method is format | table | llm | none."""
+    """Returns (lines, method) where method is format | table | llm | vision | none."""
     parsed = bidparse.parse(pdf_bytes)
     if len(parsed.lines) >= 3:
         return [{"code": l.code, "description": l.description, "qty": l.qty, "unit": l.unit, "unit_price": l.unit_price,
@@ -190,6 +190,12 @@ async def extract_lines(pdf_bytes: bytes, *, reference: list[dict], llm=None) ->
     method = "table"
     if len(lines) < 3 and llm is not None:
         lines, method = await from_llm(parsed.text, llm), "llm"
+    if len(lines) < 3:                  # scanned or image-only PDF: let Gemini read the pages (marked "vision")
+        from app.docs.vision import configured as vision_on, pdf_bid_lines
+        if vision_on():
+            v = await pdf_bid_lines(pdf_bytes)
+            if len(v["lines"]) >= len(lines):
+                lines, method = v["lines"], "vision"
     if not lines:
         return [], "none"
     return align_codes(lines, reference), method
