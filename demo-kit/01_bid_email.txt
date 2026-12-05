@@ -1,0 +1,26 @@
+BID BY EMAIL — send this just before scene 3 (it takes up to 60 seconds to arrive)
+
+From:     any email account you own (not a demo vendor address is fine)
+To:       procureai.kayaai@gmail.com
+Subject:  Bid for LT Switchgear and Panels
+Attach:   maincodebase\test-kit\03_bid_G_copycat.pdf
+
+Body (copy everything between the lines):
+----------------------------------------------------------------
+Dear Procurement Team,
+
+Please find attached our offer for the LT Switchgear and Panels package.
+
+Vendor: Gajraj Electricals
+
+Regards,
+Sales Desk
+----------------------------------------------------------------
+
+What should happen:
+- Telegram: "📩 New bid by email: Gajraj Electricals (bid G) for LT Switchgear and Panels ..."
+- Auditor wakes up on its own (Agents page: wake-up marked "event")
+- Package page: a new card "Bid G"
+- After Run checks: Cartel Lens flags A–G and C–G (G is a copy of A)
+
+Do NOT send it twice: the second time nothing happens (each email is handled once).

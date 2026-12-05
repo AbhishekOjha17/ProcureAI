@@ -1,0 +1,30 @@
+DRIVER LOCATIONS — scene 7 / step 22 (destination: Mumbai site 19.0760, 72.8777)
+
+Option A — real Telegram (best looking)
+1. Tracking page -> "Ask driver for location" on Busduct -> copy the message.
+2. Send it to a SECOND Telegram account (friend's phone or another number).
+3. On that account: open the t.me link -> Start -> tap "📍 Share my location"
+   (or 📎 -> Location -> Share My Live Location for 15 minutes: the trail grows as it moves).
+   Its real position is used (Kota is about 750 km straight-line from Mumbai).
+
+Option B — web link on the laptop, with a fake position (no second phone needed)
+1. Tracking -> "Ask driver for location" -> open the WEB link (localhost:3000/t/<code>) in a new Chrome window.
+2. Press F12 -> the three dots (top right of DevTools) -> More tools -> Sensors.
+3. Location -> "Other..." -> type the latitude and longitude below.
+4. Click "Share my location" on the page. Change the position in Sensors to send the next one
+   (the page sends a ping every 30 seconds while open; reload it to send at once).
+
+Positions along the Ahmedabad–Mumbai highway (truck coming south):
+   1. Vadodara        22.3072, 73.1812   (~360 km straight-line from Mumbai)
+   2. Surat           21.1702, 72.8311   (~235 km)
+   3. Vapi            20.3893, 72.9106   (~145 km)
+   4. Bhiwandi        19.2813, 73.0483   (~30 km)
+
+What should appear on Tracking (within 15 s):
+- a dot on the map, a line to Mumbai, the trail between pings
+- km to Mumbai, ETA in hours marked "assumed" (45 km/h, road = 1.3 x straight line)
+- a weather pill from Open-Meteo: high / medium / low (real weather, so it can be any of them)
+- Telegram (your account): "📍 Driver for Busduct ... X km from Mumbai ..."
+
+Phones only share location over HTTPS: the web link works on a phone only with the deployed site
+(set WEB_BASE_URL in api/.env). On the laptop, localhost is fine.

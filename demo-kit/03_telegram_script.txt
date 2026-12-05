@@ -1,0 +1,37 @@
+TELEGRAM SCRIPT — send from your own (linked) Telegram, in this order
+
+0. Link (once, before recording): Agents page -> Connect Telegram -> send:  /start CODE
+
+1. /today
+   -> each waiting approval as its own card with Approve / Reject
+
+2. how are my orders
+   -> P50 -> P90 dates per order
+
+3. /forecast
+4. /cartel
+5. /spec
+6. /pdf
+   -> the bid comparison as a PDF file
+
+7. /chase busduct firm
+   -> 🟠 Tracker drafts a firm chase, approval card follows
+
+8. Reply (swipe to reply) to that draft card with:
+   make it shorter, keep the subject, mention the 11-day delay
+   -> rewritten draft with Approve / Reject again
+   Then reply to the new card:  send it
+
+9. Voice note (hold the mic), say clearly:  "How are my orders?"
+   -> "🎙 heard: how are my orders" then the orders answer
+
+10. show me total quoted per vendor, equipment vs labour
+   -> 🟣 Conductor is on it ... then a chart image and a short table
+
+11. /locate busduct
+   -> the message to forward to the delivery driver, with both links
+
+12. /run tracker watch_orders
+   -> Tracker starts on demand
+
+Safety shot (optional): link the SITE user in another chat, tap Approve on a card -> "can't approve".

@@ -1,0 +1,15 @@
+MCP — scene 10 / step 32 (outside agent uses our tools)
+
+1. Log in as admin -> MCP page -> pick "auditor" -> Make a key (shown once; copy it).
+2. Client tab "Claude Code" -> copy the line shown on the page. It looks like:
+   claude mcp add --transport http countercheck-auditor http://localhost:8000/mcp/auditor/mcp --header "x-api-key: <your key>"
+3. Run it in a terminal, then start Claude Code (`claude`) and type:
+
+   List the tools on countercheck-auditor, then run cartel_lens on the LT Switchgear and Panels package and tell me which vendor pairs are flagged and why.
+
+   (If it asks for the package id: copy it from the package page address, localhost:3000/package/<id>.)
+
+4. Expect: Claude calls our tool and answers with the flagged pairs (A–C, and A–G / C–G after the email bid).
+5. Back on the MCP page: Revoke the key -> ask Claude again -> refused.
+
+Never show the full key on screen: blur it in editing.

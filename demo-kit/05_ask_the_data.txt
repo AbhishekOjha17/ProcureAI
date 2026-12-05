@@ -1,0 +1,13 @@
+ASK THE DATA — scene 9 / step 27 (run each once during warm-up so the recording is instant)
+
+1. Dataset: Bid lines
+   total quoted per vendor, equipment versus labour
+
+2. Dataset: Bid lines
+   Which line items have the biggest price spread between bidders?
+
+3. Dataset: Purchase orders
+   Which open orders are promised after they are needed, and by how many days?
+
+Check: question 1's totals should match the Leveling tab.
+Click "Show" to reveal the Python script that ran in the E2B sandbox.

@@ -1,0 +1,13 @@
+VOICEOVER — one line per scene, about 2:30 in total. Speak calmly; the screen carries the detail.
+
+1  (0:00) Vendors make claims. ProcureAI checks the record. This is the command center: six AI agents, and everything that needs you in one place.
+2  (0:10) Nobody clicked anything. The agents woke up on their own, did the work, and told us on Telegram.
+3  (0:18) A vendor just emailed a bid. The Auditor picked it up from the inbox and filed it.
+4  (0:32) We upload another bid and run the checks. Cartel Lens spots two vendors copying each other. Leveling prices what a bid left out. Compliance shows the exact words that fail the spec.
+5  (0:52) Instead of five reports, one award card. Every line links to its proof. We approve on Telegram, and the award becomes an order.
+6  (1:05) Tracker now watches that order. Long-lead items on the critical path get chased every two days. Quick items with slack can wait. A person approves every email.
+7  (1:22) The truck driver shares their location. We see how far they are from our Mumbai site, when they'll arrive, and if the weather may slow them down.
+8  (1:37) A scanned PDF? The agent splits it into pages in a sandbox, reads each one, and you can watch it happen, step by step.
+9  (1:52) Ask anything in plain English. The answer is computed, not guessed, and charted in rupees.
+10 (2:05) Talk to it by voice on Telegram. Plug any agent into Claude or ChatGPT over MCP.
+11 (2:20) Every decision is on a ledger that can't be edited. Running cost today: zero. ProcureAI: vendors make claims, we check the record.
