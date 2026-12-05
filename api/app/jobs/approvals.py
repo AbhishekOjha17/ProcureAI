@@ -19,6 +19,7 @@ async def decide_approval(c, approval_id: uuid.UUID, p: core.Principal, decision
         return {"status": a["status"], "note": "already decided"}
     if not await can_approve(p, a["skill_id"] or ""):
         raise PermissionError("you need level 3 (Run + approve) on this skill")
+    created_po = None
     async with c.transaction():
         if decision == "reject":
             await c.execute("UPDATE approvals SET status='rejected', reason=$2, decided_at=now() WHERE id=$1", approval_id, reason)
@@ -38,6 +39,8 @@ async def decide_approval(c, approval_id: uuid.UUID, p: core.Principal, decision
                     out["attach"] = [{"kind": "document", "document_id": str(spec)}]
                 await c.execute("INSERT INTO outbox (idempotency_key, kind, payload) VALUES ($1,'email',$2) ON CONFLICT (idempotency_key) DO NOTHING",
                                 f"approval:{approval_id}", out)
+            elif a["action"] == "award":
+                created_po = await _create_order(c, approval_id, payload, p)
             elif a["action"] == "send_followup":
                 await c.execute("INSERT INTO outbox (idempotency_key, kind, payload) VALUES ($1,'email',$2) ON CONFLICT (idempotency_key) DO NOTHING",
                                 f"approval:{approval_id}", payload)
@@ -49,4 +52,39 @@ async def decide_approval(c, approval_id: uuid.UUID, p: core.Principal, decision
         await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type=f"approval_{decision}d", subject=str(approval_id),
                             payload={"action": a["action"]})
     await bus.publish(a["job_id"], {"type": f"approval_{decision}d", "approval_id": str(approval_id)})
-    return {"status": "approved" if decision == "approve" else "rejected", "action": a["action"]}
+    if decision != "reject" and a["action"] == "award" and created_po:
+        await _after_award(c, payload, created_po)
+    return {"status": "approved" if decision == "approve" else "rejected", "action": a["action"],
+            **({"po_id": str(created_po)} if created_po else {})}
+
+
+async def _create_order(c, approval_id: uuid.UUID, payload: dict, p: core.Principal):
+    """An approved award becomes a purchase order (once). Tracker watches every open order, so the chain continues."""
+    existing = await c.fetchval("SELECT id FROM purchase_orders WHERE state->>'award_approval'=$1", str(approval_id))
+    if existing:
+        return existing
+    from datetime import date
+    po = await c.fetchval(
+        """INSERT INTO purchase_orders (package_id, vendor_id, item, amount_inr, need_by, promised_date, criticality, status, state)
+           VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, 0.7, 'open', $7) RETURNING id""",
+        payload["package_id"], payload["vendor_id"], payload.get("package") or "Awarded package", payload.get("amount_inr") or 0,
+        date.fromisoformat(payload["need_by"]), date.fromisoformat(payload["promised_date"]),
+        {"award_approval": str(approval_id), "awarded_bid": payload.get("short"), "override": bool(payload.get("override")),
+         "override_reason": payload.get("reason")})
+    await c.execute("UPDATE packages SET stage='awarded' WHERE id=$1::uuid", payload["package_id"])
+    await ledger.append(c, actor_type=p.kind, actor_id=p.id, event_type="po_created", subject=str(po),
+                        payload={"from_award": str(approval_id), "package_id": payload["package_id"], "vendor": payload.get("to"),
+                                 "amount_inr": payload.get("amount_inr")})
+    return po
+
+
+async def _after_award(c, payload: dict, po) -> None:
+    """Wake Tracker for the new order and tell people. Never raises: the order already exists."""
+    try:
+        from html import escape
+        from app.agents import scheduler
+        await scheduler.trigger(c, "tracker", "watch_orders", f"new order from award: {payload.get('package')}")
+        await scheduler.say(c, "auditor", f"🏁 Award approved: {escape(str(payload.get('package')))} to {escape(str(payload.get('to')))}. "
+                                         f"Order created; Tracker is watching it now.")
+    except Exception:  # noqa: BLE001
+        pass

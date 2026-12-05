@@ -20,7 +20,9 @@ MODULES = [
     "app.skills.tracker.lead_time",     # P10/P50/P90 arrival ranges
     "app.skills.auditor.link_records",  # records.link: one trail per item across systems
     "app.skills.scout.understand_doc",  # docs.understand: Mermaid, JSON, data sheets, drawings, schedules
-    "app.skills.tracker.priority",      # followup_priority: who to chase hardest, from the schedule DAG
+    "app.skills.tracker.priority",
+    "app.skills.auditor.award",          # award card: one recommendation; approving it creates the order      # followup_priority: who to chase hardest, from the schedule DAG
+    "app.skills.scout.read_pages",       # read every page of a PDF: sandbox splits, Gemini reads, one answer
 ]
 
 for _m in MODULES:

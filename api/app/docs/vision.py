@@ -96,3 +96,35 @@ async def pdf_bid_lines(data: bytes) -> dict:
             out.append({"code": f"L-{i + 1:02d}", "description": desc, "qty": num(it.get("qty")) or 1.0, "unit": str(it.get("unit") or "no"),
                         "unit_price": num(it.get("unit_price")), "page": None, "kind": "labour" if it.get("kind") == "labour" else "equipment"})
     return {"lines": out, "model": s.gemini_model, "error": None}
+
+
+PAGE_PROMPT = ("This image is one page of a procurement document (bid, drawing, data sheet, delivery note or letter). "
+               "{question}. Answer as JSON: "
+               '{{"text": "two or three plain sentences on what this page shows", "facts": ["short fact with its number, unit, date or name", ...]}}. '
+               "Use only what is printed or drawn on this page. If the page is blank or unreadable, say so in text and leave facts empty. "
+               "Return JSON only.")
+
+
+async def page_read(png: bytes, question: str) -> dict:
+    """One page image -> {text, facts, provider, model, error}. Never raises. Gemini output is unverified."""
+    import json
+    s = settings()
+    if not s.gemini_api_key:
+        return {"text": "", "facts": [], "provider": None, "error": "GEMINI_API_KEY not set"}
+    body = {"contents": [{"role": "user", "parts": [{"text": PAGE_PROMPT.format(question=question.strip().rstrip("."))},
+                                                    {"inlineData": {"mimeType": mime_of(png), "data": base64.b64encode(png).decode()}}]}],
+            "generationConfig": {"maxOutputTokens": 1500, "temperature": 0.1, "responseMimeType": "application/json"}}
+    if "flash" in s.gemini_model:
+        body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
+    try:
+        async with httpx.AsyncClient(timeout=60, transport=_transport) as client:
+            r = await client.post(GEMINI_URL.format(model=s.gemini_model), headers={"x-goog-api-key": s.gemini_api_key}, json=body)
+            r.raise_for_status()
+            d = r.json()
+        text = "".join(p.get("text", "") for p in d["candidates"][0].get("content", {}).get("parts", []))
+        obj = json.loads(strip_fences(text))
+    except Exception as e:  # noqa: BLE001  type only, never request details
+        return {"text": "", "facts": [], "provider": "gemini", "model": s.gemini_model, "error": type(e).__name__}
+    facts = obj.get("facts") if isinstance(obj, dict) else None
+    return {"text": str((obj or {}).get("text") or "").strip(), "facts": [str(f) for f in facts][:30] if isinstance(facts, list) else [],
+            "provider": "gemini", "model": s.gemini_model, "error": None}

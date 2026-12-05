@@ -483,3 +483,25 @@ CREATE TABLE IF NOT EXISTS email_intake (
   note text,
   at timestamptz NOT NULL DEFAULT now()
 );
+
+-- delivery tracking: drivers share their location for an order (Telegram or a web link)
+CREATE TABLE IF NOT EXISTS tracking_links (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  po_id uuid NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+  code text NOT NULL UNIQUE,
+  driver_name text,
+  chat_id bigint,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS location_pings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  po_id uuid NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+  link_id uuid REFERENCES tracking_links(id) ON DELETE CASCADE,
+  lat double precision NOT NULL,
+  lon double precision NOT NULL,
+  accuracy_m numeric,
+  source text NOT NULL,                      -- telegram | telegram_live | web
+  at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS location_pings_po_at ON location_pings (po_id, at DESC);

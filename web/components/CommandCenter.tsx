@@ -8,13 +8,15 @@ import { api } from "@/lib/api";
 import { AGENTS, agentOf, ago, colorOf, inr } from "@/lib/agents";
 import Avatar from "./Avatar";
 import Tip from "./Tip";
+import { BidFlow } from "./Viz";
 
-const ACTION: Record<string, string> = { send_question: "Ask vendor", send_followup: "Chase vendor", follow_up_firm: "Firm follow-up",
+const ACTION: Record<string, string> = { award: "Award package", send_question: "Ask vendor", send_followup: "Chase vendor", follow_up_firm: "Firm follow-up",
   escalate: "Escalate", expedite: "Pay to expedite", alt_quote_or_switch: "Alternative quote", equivalent_search: "Find equivalent" };
 
 export default function CommandCenter({ name }: { name?: string }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
+  const [flow, setFlow] = useState(false);
   const [busy, setBusy] = useState("");
   const inFlight = useRef(false);
   // poll every 6 s, but never stack a new request on top of a slow one
@@ -53,7 +55,8 @@ export default function CommandCenter({ name }: { name?: string }) {
       <div className="card">
         <div className="row between"><h2 style={{ margin: 0 }}>{d.funnel.package || "Bids"}</h2>
           {d.funnel.package_id && <Link className="btn ghost small" href={`/package/${d.funnel.package_id}`}>Open package</Link>}</div>
-        <Funnel stages={d.funnel.stages} />
+        <div className="row" style={{ gap: 6, marginTop: 10 }}>{["Funnel", "Flow"].map((t) => <button key={t} className={`btn small ${(t === "Flow") === flow ? "" : "ghost"}`} onClick={() => setFlow(t === "Flow")}>{t}</button>)}</div>
+        {flow ? <BidFlow /> : <Funnel stages={d.funnel.stages} />}
       </div>
       <div className="card dark">
         <div className="row between"><h2 style={{ margin: 0, color: "#fff" }}>Cost today</h2>

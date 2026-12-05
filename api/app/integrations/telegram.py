@@ -274,7 +274,8 @@ async def telegram_loop(stop: asyncio.Event) -> None:
     secret = getattr(s, "telegram_webhook_secret", "") or ""
     base = getattr(s, "public_base_url", "") or ""
     if secret and base:
-        await api("setWebhook", url=f"{base.rstrip('/')}/api/v1/telegram/webhook/{secret}")
+        await api("setWebhook", url=f"{base.rstrip('/')}/api/v1/telegram/webhook/{secret}",
+                  allowed_updates=["message", "edited_message", "callback_query"])
         return
     await api("deleteWebhook")                                # polling and a webhook cannot coexist
     offset = 0

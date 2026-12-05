@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { Check, Minus } from "lucide-react";
 import { api } from "@/lib/api";
 import Label from "./Label";
+import { SkillTreemap } from "./Viz";
 
 // Costs and ops: what this deployment used, which outside services are on, and how full the free database is.
 export default function Ops() {
   const [u, setU] = useState<any>(null); const [h, setH] = useState<any>(null); const [v, setV] = useState<any>(null);
-  const [ig, setIg] = useState<any>(null); const [st, setSt] = useState<any>(null);
+  const [ig, setIg] = useState<any>(null); const [map, setMap] = useState(true); const [st, setSt] = useState<any>(null);
   useEffect(() => { api("ops/integrations").then(setIg).catch(() => {}); api("ops/storage").then(setSt).catch(() => {}); api("ops/usage").then(setU); api("healthz").then(setH).catch(() => {}); api("ledger/verify").then(setV); }, []);
   if (!u) return <p className="note">Loading…</p>;
   const total = u.by_provider.reduce((a: number, r: any) => a + Number(r.tokens_in) + Number(r.tokens_out), 0);
@@ -50,8 +51,9 @@ export default function Ops() {
         <h2 style={{ marginTop: 26 }}>Model status</h2>
         <table><tbody>{Object.entries(h?.model_status || {}).map(([k, s]) => (<tr key={k}><td className="mono">{k}</td><td style={{ textAlign: "right" }}>{String(s)}</td></tr>))}</tbody></table>
       </div>
-      <div className="card"><h2>Skill runs</h2>
-        {u.by_skill.map((r: any) => (<div key={r.skill_id} style={{ display: "grid", gridTemplateColumns: "minmax(0, 210px) 1fr 40px", gap: 12, alignItems: "center", padding: "7px 0" }}>
+      <div className="card"><div className="row between" style={{ marginBottom: 12 }}><h2 style={{ margin: 0 }}>Skill runs</h2>
+          <div className="row" style={{ gap: 6 }}>{["Map", "List"].map((t) => <button key={t} className={`btn small ${(t === "Map") === map ? "" : "ghost"}`} onClick={() => setMap(t === "Map")}>{t}</button>)}</div></div>
+        {map ? <SkillTreemap rows={u.by_skill} /> : u.by_skill.map((r: any) => (<div key={r.skill_id} style={{ display: "grid", gridTemplateColumns: "minmax(0, 210px) 1fr 40px", gap: 12, alignItems: "center", padding: "7px 0" }}>
           <span className="mono" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.skill_id}>{r.skill_id}</span>
           <div className="bar" style={{ height: 8 }}><i style={{ width: `${(100 * Number(r.runs)) / maxRuns}%`, background: "var(--ink)" }} /></div>
           <span className="mono" style={{ textAlign: "right" }}>{r.runs}</span></div>))}

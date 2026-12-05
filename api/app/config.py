@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     deepgram_api_key: str = ""
     telegram_webhook_secret: str = ""
     public_base_url: str = ""
+    web_base_url: str = "http://localhost:3000"   # where drivers open their share-location link
+    site_name: str = "Mumbai site"                # delivery tracking: our final location
+    site_lat: float = 19.0760
+    site_lon: float = 72.8777
     # list prices used ONLY to show "what this would cost if paid" (USD per 1M tokens, Groq pricing page, 1 Dec 2026)
     price_in_120b: float = 0.33
     price_out_120b: float = 0.71

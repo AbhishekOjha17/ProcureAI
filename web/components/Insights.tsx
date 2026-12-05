@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { inr } from "@/lib/agents";
 import Tip from "./Tip";
+import { CostStack } from "./Viz";
 
 const PAL = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 const VIEWS = { total: "Total quoted", labour: "Labour share", left_out: "Items left out" } as const;
@@ -121,6 +122,9 @@ export default function Insights() {
         <Tooltip />
       </div>
     </div>
+
+    <div className="card mb"><h2>What each bid really costs <Tip t="Equipment and labour as quoted, plus an estimate for items the bid left out (hatched). Cheapest real cost on top." /></h2>
+      <CostStack d={d} on={on} /></div>
 
     <div className="card dark row between" style={{ padding: "26px 28px", gap: 24 }}>
       <div style={{ flex: 1, minWidth: 260 }}><div style={{ color: "#9ba1aa", fontSize: 12.5, marginBottom: 6 }}>Next best move</div><div style={{ fontSize: 19, fontWeight: 600, letterSpacing: "-0.01em", lineHeight: 1.35, maxWidth: 720 }}>{cta.text}</div></div>

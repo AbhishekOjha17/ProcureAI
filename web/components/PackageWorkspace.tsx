@@ -10,11 +10,16 @@ import Leveling from "./Leveling";
 import Compliance from "./Compliance";
 import VendorsFound from "./VendorsFound";
 import UploadBid from "./UploadBid";
+import AwardCard from "./AwardCard";
 
 export default function PackageWorkspace({ id }: { id: string }) {
   const [pkg, setPkg] = useState<any>(null);
   const [latest, setLatest] = useState<any>({ results: {}, approvals: [] });
-  const [tab, setTab] = useState<"cartel" | "question" | "level" | "spec" | "vendors">("cartel");
+  type T = "award" | "cartel" | "question" | "level" | "spec" | "vendors";
+  const [tab, setTab] = useState<T>(() => {
+    const q = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null;
+    return (["award", "cartel", "question", "level", "spec", "vendors"].includes(q || "") ? q : "award") as T;
+  });
   const [busy, setBusy] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
   const [err, setErr] = useState("");
@@ -56,13 +61,16 @@ export default function PackageWorkspace({ id }: { id: string }) {
         <div className="note">{b.vendor}{b.pdf_meta?.read_by && <>, uploaded</>}</div><div style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", marginTop: 8 }}>{b.total == null ? <span className="note">{b.hidden_reason}</span> : inr(b.total)}</div></div>))}
     </div>
     <div className="tabs">
+      <button className={tab === "award" ? "on" : ""} onClick={() => setTab("award")}>Award</button>
       <button className={tab === "cartel" ? "on" : ""} onClick={() => setTab("cartel")}>Cartel Lens</button>
       <button className={tab === "question" ? "on" : ""} onClick={() => setTab("question")}>One Question</button>
       <button className={tab === "level" ? "on" : ""} onClick={() => setTab("level")}>Leveling</button>
       <button className={tab === "spec" ? "on" : ""} onClick={() => setTab("spec")}>Spec compliance</button>
       <button className={tab === "vendors" ? "on" : ""} onClick={() => setTab("vendors")}>Vendors & track record</button>
     </div>
-    {!Object.keys(r).length && !busy && ["cartel", "question", "level"].includes(tab) && <div className="card"><p>No checks have run on this package yet.</p><button className="btn" onClick={runChecks}>Run checks</button></div>}
+    {!Object.keys(r).length && !busy && ["award", "cartel", "question", "level"].includes(tab) && <div className="card"><p>No checks have run on this package yet.</p><button className="btn" onClick={runChecks}>Run checks</button></div>}
+    {tab === "award" && Object.keys(r).length > 0 && <AwardCard packageId={id} env={r["auditor.award"]?.output} approvals={latest.approvals || []}
+      go={(t) => { setTab(t); window.scrollTo({ top: 0, behavior: "smooth" }); }} onChange={() => load()} />}
     {tab === "cartel" && r["auditor.cartel_lens"] && <CartelLens env={r["auditor.cartel_lens"].output} />}
     {tab === "question" && r["auditor.one_question"] && <OneQuestion env={r["auditor.one_question"].output} packageId={id}
       approvals={latest.approvals} messages={pkg.messages} onChange={load} />}

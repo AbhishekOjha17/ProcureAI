@@ -5,6 +5,7 @@ import Label from "./Label";
 import { act } from "@/lib/actions";
 import { CriticalPath, LeadTimes, OrderPanel } from "./OrderTools";
 import FollowupPriority from "./FollowupPriority";
+import { DateDumbbell } from "./Viz";
 
 const POLICY: Record<string, string> = { ppo: "PPO (ours)", rule_based: "Rules", always_wait: "Always wait", a2c: "A2C" };
 
@@ -57,6 +58,9 @@ export default function Orders() {
           </tr>); })}</tbody></table>
       {pos.length === 0 && !err && <p className="note">Loading orders…</p>}
     </div>
+    {pos.length > 0 && <div className="card mb"><h2>Promised vs needed</h2>
+      <p className="note" style={{ margin: "-6px 0 12px" }}>Ring = the day we need it. Dot = the day the vendor promised.</p>
+      <DateDumbbell pos={pos} /></div>}
     <div ref={panel}>{sel && <OrderPanel key={sel.id} po={sel} onClose={() => setSel(null)} />}</div>
 
     <LeadTimes />

@@ -46,7 +46,7 @@ export default function Today() {
 }
 
 function label(a: any) {
-  const m: Record<string, string> = { send_question: "Send a question to a vendor", follow_up_firm: "Send a firm follow-up", escalate: "Escalate a late order",
+  const m: Record<string, string> = { award: "Award a package (creates the order)", send_question: "Send a question to a vendor", follow_up_firm: "Send a firm follow-up", escalate: "Escalate a late order",
     expedite: "Pay to expedite (cannot be undone)", alt_quote_or_switch: "Ask for an alternative quote", equivalent_search: "Search for an equivalent part" };
   return m[a.action] || a.action;
 }

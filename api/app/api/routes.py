@@ -176,7 +176,7 @@ async def create_job(body: JobIn, p: core.Principal = Depends(current_principal)
 @router.get("/jobs")
 async def jobs(p: core.Principal = Depends(current_principal), limit: int = 20):
     async with pool().acquire() as c:
-        return _j(await c.fetch("SELECT id, goal, template, status, principal, created_at, updated_at FROM jobs ORDER BY created_at DESC LIMIT $1", limit))
+        return _j(await c.fetch("SELECT id, goal, template, status, principal, created_at, updated_at, (SELECT skill_id FROM job_steps s WHERE s.job_id=jobs.id ORDER BY step_key LIMIT 1) skill FROM jobs ORDER BY created_at DESC LIMIT $1", limit))
 
 
 @router.get("/jobs/{job_id}")
@@ -733,11 +733,13 @@ async def insights(package_id: uuid.UUID | None = None, p: core.Principal = Depe
         lead = await _latest_output(c, "tracker.lead_time")
         cart = await _latest_output(c, "auditor.cartel_lens")
         comp = await _latest_output(c, "auditor.compliance")
+        lev = await _latest_output(c, "auditor.bid_leveling")
         pending = _j(await c.fetch("""SELECT a.id, a.action, a.payload->>'to' "to", f.skill_id FROM approvals a LEFT JOIN findings f ON f.id=a.finding_id
                                      WHERE a.status='pending' ORDER BY a.created_at DESC LIMIT 5"""))
     return {"package": {"id": str(pkg["id"]), "name": pkg["name"]} if pkg else None, "prices_hidden": hide, "lines": lines,
             "orders": lead.get("orders") or [], "flagged_pairs": cart.get("flagged") or [],
-            "spec_summary": comp.get("summary") or {}, "pending": pending}
+            "spec_summary": comp.get("summary") or {}, "pending": pending,
+            "totals": {} if hide else (lev.get("totals") or {})}
 
 
 

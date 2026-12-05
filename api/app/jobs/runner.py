@@ -23,7 +23,7 @@ from app.jobs import bus, clock
 log = logging.getLogger("countercheck.jobs")
 WORKER_ID = f"api-{os.getpid()}"
 
-APPROVAL_ACTIONS = {"send_question", "send_followup", "follow_up_firm", "escalate", "expedite", "alt_quote_or_switch", "equivalent_search"}
+APPROVAL_ACTIONS = {"award", "send_question", "send_followup", "follow_up_firm", "escalate", "expedite", "alt_quote_or_switch", "equivalent_search"}
 
 def _tracker_watch(a: dict) -> list[dict]:
     steps = []
@@ -45,6 +45,9 @@ TEMPLATES: dict[str, Any] = {
         {"key": "s1", "skill": "auditor.bid_leveling", "input": {"package_id": a["package_id"]}, "depends_on": []},
         {"key": "s2", "skill": "auditor.cartel_lens", "input": {"package_id": a["package_id"]}, "depends_on": ["s1"]},
         {"key": "s3", "skill": "auditor.one_question", "input": {"package_id": a["package_id"]}, "depends_on": ["s1"]},
+        # the award card reads the three above (plus compliance and track record if they ran) into one recommendation
+        *([{"key": "s4", "skill": "auditor.award", "input": {"package_id": a["package_id"]}, "depends_on": ["s1", "s2", "s3"]}]
+          if "auditor.award" in core.REGISTRY else []),
     ],
     "read_reply": lambda a: [
         {"key": "s1", "skill": "auditor.one_question",

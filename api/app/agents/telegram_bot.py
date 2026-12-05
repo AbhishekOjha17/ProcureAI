@@ -32,9 +32,10 @@ HELP = ("<b>What I can do</b> (or just say it in plain words, or send a voice no
         "/chase item - follow-up draft for one order\n"
         "/run agent task - wake an agent (managers)\n"
         "/pdf - leveling summary as PDF\n"
+        "/locate item - link to send a delivery driver so they share their location\n"
         "Reply to an approval card to change the draft.")
 UNKNOWN = ("I didn't get that. Try:\n- what is waiting for me\n- chart of total price by vendor\n- when will the busduct arrive")
-INTENTS = {"today", "orders", "agents", "check", "watch", "help", "ask", "forecast", "cartel", "spec", "run", "chase", "pdf"}
+INTENTS = {"today", "orders", "agents", "check", "watch", "help", "ask", "forecast", "cartel", "spec", "run", "chase", "pdf", "locate"}
 E = html.escape
 WAIT_SECONDS = 120
 POLL_S = 1.0
@@ -54,16 +55,24 @@ async def handle_update(conn, update: dict) -> None:
     if update.get("callback_query"):
         await _on_callback(conn, update["callback_query"])
         return
-    msg = update.get("message")
+    msg = update.get("message") or update.get("edited_message")
     if not msg:
         return
     chat_id = msg["chat"]["id"]
+    if msg.get("location"):                        # a delivery driver sharing (live) location
+        await _driver_location(conn, chat_id, msg, live=bool(update.get("edited_message")) or bool(msg["location"].get("live_period")))
+        return
+    if update.get("edited_message"):
+        return
     text = (msg.get("text") or "").strip()
     voice = msg.get("voice") or msg.get("audio")
     if not text and not voice:
         return
     if text and text.split()[0].split("@")[0].lower() == "/start":
         parts = text.split()
+        if len(parts) > 1 and parts[1].lower().startswith("trk_"):
+            await _driver_start(conn, chat_id, parts[1][4:], msg.get("from") or {})
+            return
         await _link(conn, chat_id, parts[1] if len(parts) > 1 else "", (msg.get("from") or {}).get("username"))
         return
     user = await _linked_user(conn, chat_id)
@@ -110,7 +119,8 @@ async def _handle_text(conn, chat_id: int, user, p: Principal, text: str, reply_
     arg = text.split(None, 1)[1].strip() if text.startswith("/") and len(text.split(None, 1)) > 1 else (
         "" if text.startswith("/") else text)
     handlers = {"today": _today, "orders": _orders, "agents": _agents, "check": _check, "watch": _watch, "ask": _ask_cmd,
-                "forecast": _forecast, "cartel": _cartel, "spec": _spec, "run": _run, "chase": _chase, "pdf": _pdf}
+                "forecast": _forecast, "cartel": _cartel, "spec": _spec, "run": _run, "chase": _chase, "pdf": _pdf,
+                "locate": _locate}
     if intent == "unknown":
         await tg.send(chat_id, UNKNOWN, agent="conductor")
         return
@@ -152,10 +162,10 @@ async def _intent(conn, text: str) -> str:
     try:
         from app.llm import router
         res = await router.complete(task="telegram_intent", conn=conn, skill_id="telegram.intent", fallback="help", max_tokens=20,
-                                   messages=[{"role": "system", "content": "Reply with ONE word from: today, orders, agents, check, watch, ask, forecast, cartel, spec, run, chase, pdf, help. "
+                                   messages=[{"role": "system", "content": "Reply with ONE word from: today, orders, agents, check, watch, ask, forecast, cartel, spec, run, chase, pdf, locate, help. "
                                               "today=pending approvals, orders=deliveries, agents=agent status, check=audit bids, watch=chase all late orders, "
                                               "ask=a question or chart about data, forecast=when will orders arrive, cartel=cover-bid/collusion check, "
-                                              "spec=spec compliance gaps, run=wake an agent, chase=follow up one named order, pdf=leveling summary PDF."},
+                                              "spec=spec compliance gaps, run=wake an agent, chase=follow up one named order, pdf=leveling summary PDF, locate=find or ask where a delivery driver/truck is."},
                                              {"role": "user", "content": text[:300]}])
         m = re.search(r"[a-z]+", str(res.get("text", "")).lower())
         word = m.group(0) if m else ""
@@ -183,6 +193,8 @@ def _keywords(text: str) -> str:
         return "forecast"
     if re.search(r"\b(wake|run|start)\b", t) and re.search(r"\b(tracker|auditor|scout|herald|audit|track)\b", t):
         return "run"
+    if has("locate", "location", "where is the driver", "where is the truck", "track the"):
+        return "locate"
     if has("chase", "follow up", "follow-up"):
         return "chase"
     if has("watch"):
@@ -624,3 +636,54 @@ async def _on_callback(conn, cq: dict) -> None:
     await tg.api("answerCallbackQuery", callback_query_id=cid, text=word.split(" ", 1)[1])
     await tg.api("editMessageText", chat_id=chat_id, message_id=msg.get("message_id"), parse_mode="HTML",
                  text=E(msg.get("text") or "") + f"\n\n{word} by {E(user['name'])}", reply_markup={"inline_keyboard": []})
+
+# ---------------------------------------------------------------- delivery drivers share their location
+async def _driver_start(conn, chat_id: int, code: str, sender: dict) -> None:
+    """/start trk_<code> from a driver: no account needed, the code ties this chat to one order."""
+    row = await conn.fetchrow("SELECT l.id, o.item FROM tracking_links l JOIN purchase_orders o ON o.id=l.po_id WHERE l.code=$1", code.lower())
+    if row is None:
+        await tg.send(chat_id, "This tracking link is not valid any more. Please ask the site team for a new one.", agent="tracker")
+        return
+    name = " ".join(x for x in (sender.get("first_name"), sender.get("last_name")) if x) or sender.get("username")
+    await conn.execute("UPDATE tracking_links SET chat_id=$2, driver_name=COALESCE($3, driver_name) WHERE id=$1", row["id"], chat_id, name)
+    from app.integrations.tracking import site
+    await tg.api("sendMessage", chat_id=chat_id, parse_mode="HTML",
+                 text=(f"{tg.header('tracker')}\nThanks! You are delivering <b>{E(row['item'])}</b> to {E(site()['name'])}.\n"
+                       "Tap the button below to share your location. For live tracking: 📎 → Location → <b>Share My Live Location</b>."),
+                 reply_markup={"keyboard": [[{"text": "📍 Share my location", "request_location": True}]],
+                               "resize_keyboard": True, "one_time_keyboard": True})
+
+
+async def _driver_location(conn, chat_id: int, msg: dict, live: bool) -> None:
+    from app.integrations import tracking
+    loc = msg["location"]
+    link = await conn.fetchrow("SELECT id, po_id FROM tracking_links WHERE chat_id=$1 ORDER BY last_seen_at DESC NULLS LAST, created_at DESC LIMIT 1", chat_id)
+    if link is None:
+        if await _linked_user(conn, chat_id) is None:
+            await tg.send(chat_id, "I don't know which delivery this is for. Please open the link the site team sent you.", agent="tracker")
+        return
+    if not tracking.valid(loc.get("latitude"), loc.get("longitude")):
+        return
+    first = await tracking.add_ping(conn, link["id"], link["po_id"], loc["latitude"], loc["longitude"],
+                                    "telegram_live" if live else "telegram", loc.get("horizontal_accuracy"))
+    if first or not live:
+        d = tracking.distance_to_site(loc["latitude"], loc["longitude"])
+        await tg.send(chat_id, f"Got it ✓ You are about {d['km']:.0f} km from site. Safe driving!", agent="tracker")
+
+
+async def _locate(conn, chat_id: int, p: Principal, arg: str = "") -> None:
+    """Buyer asks for a driver link: /locate busduct"""
+    from app.integrations import tracking
+    words = [w for w in re.findall(r"[a-z0-9]+", arg.lower()) if w not in CHASE_STOP | {"locate", "location", "driver", "truck", "where", "is", "track"}]
+    pos = await conn.fetch("SELECT o.id, o.item, v.name, v.short FROM purchase_orders o JOIN vendors v ON v.id=o.vendor_id WHERE o.status='open'")
+    def score(o) -> float:
+        hay = f"{o['item']} {o['name']} {o['short']}".lower()
+        hw = re.findall(r"[a-z0-9]+", hay)
+        return sum(1.0 if w in hay else max((difflib.SequenceMatcher(None, w, h).ratio() for h in hw), default=0) for w in words) / max(len(words), 1)
+    best = max(pos, key=score, default=None) if words else None
+    if best is None or score(best) < 0.6:
+        names = ", ".join(E(o["item"]) for o in pos[:5])
+        await tg.send(chat_id, f"Which order? Try /locate busduct. Open orders: {names}", agent="tracker")
+        return
+    res = await tracking.ensure_link(conn, best["id"])
+    await tg.send(chat_id, f"<b>Send this to the driver of {E(best['item'])}:</b>\n\n{E(res['message'])}", agent="tracker")

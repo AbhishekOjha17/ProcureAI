@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
+from app.api.tracking_routes import router as tracking_router
 from app.config import settings
 from app.db.pool import close_pool, open_pool
 from app.jobs import runner
@@ -70,6 +71,7 @@ app = FastAPI(title="Countercheck API", version="0.1.0", lifespan=lifespan,
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings().cors_origins.split(",")],
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(router)
+app.include_router(tracking_router)
 
 
 # A dropped or busy database connection (Neon sleeps idle computes) is a retry, not a crash: say so instead of a bare 500.

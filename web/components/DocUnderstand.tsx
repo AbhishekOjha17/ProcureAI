@@ -4,15 +4,18 @@ import { useState } from "react";
 import { upload, api } from "@/lib/api";
 import Gate from "./Gate";
 import Tip from "./Tip";
+import PageReader from "./PageReader";
 
 export default function DocUnderstand({ projectId, onDone }: { projectId: string; onDone?: () => void }) {
   const [r, setR] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
+  const [fname, setFname] = useState("");
   async function send(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setErr(""); setMsg("");
     const form = new FormData(e.currentTarget); form.append("project_id", projectId);
+    setFname((form.get("file") as File | null)?.name || "");
     try { setR(await upload("documents/understand", form)); } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
   }
   async function useSchedule() {
@@ -36,5 +39,6 @@ export default function DocUnderstand({ projectId, onDone }: { projectId: string
       {r.structure?.schedule_rows?.length > 0 && <div style={{ marginTop: 8 }}><Gate skill="docs.understand" need={3}><button type="button" className="btn small" onClick={useSchedule}>Use as project schedule</button></Gate></div>}
       {msg && <p className="note">{msg}</p>}
     </div>)}
+    {r?.document_id && fname.toLowerCase().endsWith(".pdf") && <PageReader key={r.document_id} documentId={r.document_id} filename={fname} />}
   </form>);
 }
