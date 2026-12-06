@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/precureai-logo.png" alt="ProcureAI" width="320">
+  <img src="web/public/precureai-mark.png" alt="ProcureAI" width="320">
 </p>
  
 <p align="center">
